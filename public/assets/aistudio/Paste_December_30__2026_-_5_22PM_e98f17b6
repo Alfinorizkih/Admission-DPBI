@@ -1,0 +1,1102 @@
+# MASTER PROMPT FINAL
+# PLATFORM PENDAFTARAN DAN SELEKSI DUTA PELAJAR BERBUDAYA INDONESIA (DPBI)
+
+**Independent Recruitment, Registration & Selection Platform — Integrated with SATU DPBI Central Storage**
+
+## 1. PERAN DAN TUJUAN
+
+Bertindaklah sebagai Senior Software Architect, Full-Stack Engineer, Backend Engineer, Database Engineer, UI/UX Designer, Security Engineer, dan QA Engineer.
+
+Bangun sebuah website profesional bernama **Portal Pendaftaran dan Seleksi Duta Pelajar Berbudaya Indonesia (DPBI)**.
+
+Website ini merupakan aplikasi independen di luar SATU DPBI, tetapi harus dapat memanfaatkan layanan SATU DPBI Central Storage melalui API resmi yang tersedia dan telah diverifikasi.
+
+Tujuan utamanya adalah menyediakan satu sistem terpadu untuk mengelola proses:
+
+1. Pendaftaran calon Duta.
+2. Pengisian biodata.
+3. Pengumpulan dokumen persyaratan.
+4. Verifikasi administrasi.
+5. Seleksi Computer Based Test (CBT) melalui platform eksternal.
+6. Seleksi video profil melalui Instagram dan portal.
+7. Rekapitulasi hasil seleksi.
+8. Pengumuman kelulusan.
+9. Aktivasi peserta terpilih.
+10. Pengelolaan informasi dan komunikasi peserta.
+
+Platform harus dapat digunakan untuk berbagai periode, batch, dan program rekrutmen tanpa harus mengubah kode program setiap kali membuka pendaftaran baru.
+
+Referensi inspirasi:
+https://pemilihandppi.vercel.app/
+
+Gunakan referensi sebagai bahan evaluasi pengalaman pengguna website pemilihan atau pendaftaran Duta. Jangan menyalin desain, kode, maupun identitas visualnya.
+
+**Prinsip utama:**
+- Easy to Understand.
+- Easy to Navigate.
+- Difficult to Misuse.
+- Easy to Recover.
+
+---
+
+## 2. ARSITEKTUR DAN INTEGRASI
+
+Aplikasi harus berdiri sendiri dengan:
+
+- Frontend sendiri.
+- Backend/API sendiri.
+- Database pendaftaran sendiri atau logical database space yang terisolasi.
+- Autentikasi dan manajemen akun peserta sendiri.
+- Dashboard administrasi sendiri.
+- Sistem CMS sendiri.
+- Sistem seleksi sendiri.
+- Dokumentasi dan konfigurasi deployment sendiri.
+
+Jangan mengubah kode, database, routing, maupun tampilan internal SATU DPBI.
+
+### Integrasi SATU DPBI
+
+Gunakan API Gateway:
+
+`https://satu.dutapelajarberbudaya.web.id/api/v1`
+
+Dokumentasi yang diberikan mencakup beberapa layanan yang relevan, antara lain:
+
+- Central Storage.
+- Tenant Files.
+- Signed URL.
+- Email Service.
+- Import/Export.
+- Webhooks.
+- Integrasi Personalia SATU DPBI.
+- Selection API.
+- Pengumuman.
+
+Sebelum mengimplementasikan integrasi, audit terlebih dahulu endpoint yang benar-benar aktif, scopes API key, struktur request, response, batas unggah, serta mekanisme autentikasinya.
+
+Prioritaskan layanan:
+- `/platform/storage/buckets`
+- `/platform/storage/objects`
+- `/platform/storage/objects/{objectId}/signed-url`
+- `/tenant/files`
+- `/platform/email/send`
+- `/platform/selection/batches`
+- `/platform/selection/participants`
+- `/platform/selection/stages/{stageKey}/results`
+- `/platform/selection/announcements`
+- `/platform/satu/personalia`
+
+Endpoint di atas hanya boleh digunakan setelah kemampuan dan kontraknya diverifikasi.
+
+**Penting:** Spesifikasi OpenAPI yang diberikan mencantumkan ringkasan endpoint, tetapi belum menyediakan seluruh skema request dan response. Jangan mengarang struktur payload. Perhatikan juga bahwa keamanan Bearer API Key didefinisikan secara global dalam spesifikasi; jangan menganggap endpoint bernama `/public/*` otomatis dapat diakses tanpa autentikasi sebelum menguji konfigurasi sebenarnya.
+
+API key hanya boleh disimpan di environment variable backend. Jangan pernah menaruh secret di browser, frontend, repository publik, atau log.
+
+### Pembagian penyimpanan
+
+**Database aplikasi pendaftaran:**
+- Akun peserta.
+- Biodata.
+- Nomor registrasi.
+- Jawaban formulir.
+- Status pendaftaran.
+- Status verifikasi.
+- Status seleksi.
+- Nilai.
+- Penilaian.
+- Pengumuman.
+- Catatan administrasi.
+- Riwayat aktivitas.
+
+**SATU DPBI Central Storage:**
+- Foto peserta.
+- Kartu pelajar atau dokumen identitas yang diperlukan.
+- Surat persyaratan.
+- Dokumen pendukung.
+- Portofolio.
+- Video profil atau bukti unggah video jika diperlukan.
+- Dokumen hasil seleksi jika diperlukan.
+
+Gunakan bucket atau namespace khusus aplikasi, dengan folder terstruktur berdasarkan program dan ID peserta. Semua berkas privat secara default. Simpan referensi objek dan metadata file dalam database aplikasi.
+
+Jika integrasi storage gagal, jangan melakukan fallback diam-diam ke penyimpanan yang tidak terkontrol.
+
+---
+
+# 3. ALUR UTAMA PENDAFTARAN
+
+Ini merupakan bagian paling penting dari aplikasi.
+
+**Jangan membuat alur pendaftaran yang mengharuskan calon peserta membuat akun atau login terlebih dahulu sebelum dapat melihat dan mengisi formulir.**
+
+Alur harus langsung dan sederhana:
+
+### TAHAP A — Mengisi Formulir Pendaftaran
+
+Pengunjung membuka halaman program yang sedang dibuka, kemudian menekan tombol:
+
+**DAFTAR SEKARANG**
+
+Peserta langsung diarahkan ke formulir pendaftaran.
+
+Formulir awal memuat data dasar seperti:
+
+- Nama lengkap.
+- Email aktif.
+- Nomor WhatsApp.
+- Tempat dan tanggal lahir jika diperlukan.
+- Jenis kelamin jika diperlukan oleh kebijakan program.
+- Provinsi.
+- Kabupaten/kota.
+- Alamat.
+- Sekolah atau institusi.
+- Informasi pendidikan.
+- Motivasi mengikuti DPBI.
+- Informasi lain yang diperlukan.
+
+Semua kolom harus dapat dikonfigurasi oleh admin.
+
+Buat validasi otomatis, indikator progres, dan tampilan formulir bertahap yang mudah digunakan melalui ponsel.
+
+Ketika formulir dikirim:
+
+1. Backend memvalidasi data.
+2. Sistem memeriksa potensi pendaftaran ganda.
+3. Sistem membuat ID pendaftaran unik.
+4. Sistem membuat akun portal yang terhubung dengan pendaftaran.
+5. Sistem menyimpan waktu pengiriman.
+6. Sistem memberikan bukti pendaftaran.
+7. Peserta langsung diarahkan ke tahap kelengkapan dokumen.
+
+Tidak perlu mengulang proses registrasi akun secara terpisah.
+
+### TAHAP B — Melengkapi Berkas Persyaratan
+
+Setelah formulir awal berhasil dikirim, tampilkan halaman:
+
+**Lengkapi Berkas Pendaftaranmu**
+
+Tampilkan identitas peserta, nomor registrasi, daftar dokumen, progres kelengkapan, dan petunjuk pengumpulan.
+
+Contoh berkas:
+
+- Foto diri.
+- Kartu pelajar.
+- Kartu identitas yang diperlukan sesuai ketentuan.
+- Surat izin orang tua/wali jika diperlukan.
+- Surat pernyataan.
+- Surat rekomendasi jika diwajibkan.
+- Sertifikat pendukung jika diwajibkan.
+- Berkas lainnya.
+
+**Seluruh jenis dokumen harus dapat dikelola secara dinamis oleh admin.**
+
+Admin harus dapat:
+- Menambahkan jenis dokumen.
+- Mengubah nama dokumen.
+- Menghapus jenis dokumen.
+- Mengatur dokumen wajib atau opsional.
+- Mengatur format file.
+- Mengatur ukuran maksimum.
+- Menambahkan contoh atau template.
+- Menambahkan petunjuk pengumpulan.
+- Mengatur apakah dokumen dapat direvisi.
+- Mengatur batas akhir pengumpulan.
+
+Jangan melakukan hardcode daftar dokumen.
+
+Peserta harus dapat:
+- Mengunggah dokumen.
+- Melihat nama file.
+- Melihat status unggahan.
+- Mengganti berkas sebelum pengajuan dikunci.
+- Menghapus dan mengunggah ulang berkas sesuai izin.
+- Menyimpan progres sementara.
+- Melihat dokumen yang masih belum lengkap.
+
+Setelah semua persyaratan terpenuhi, tampilkan tombol:
+
+**KIRIM PENGAJUAN PENDAFTARAN**
+
+Sebelum dikirim, sistem menampilkan ringkasan biodata dan dokumen yang akan diajukan.
+
+Setelah dikirim:
+- Status menjadi Menunggu Verifikasi Administrasi.
+- Data dan berkas dikunci dari perubahan biasa.
+- Peserta menerima nomor registrasi dan bukti pengajuan.
+- Admin menerima notifikasi pengajuan baru.
+
+### TAHAP C — Verifikasi dan Persetujuan Administrasi
+
+Admin membuka dashboard verifikasi dan memeriksa biodata serta dokumen peserta.
+
+Admin dapat memilih:
+
+1. Disetujui.
+2. Perlu Perbaikan.
+3. Tidak Memenuhi Persyaratan.
+
+Jika **Perlu Perbaikan**, peserta menerima informasi dokumen yang harus diperbaiki, alasan, dan tenggat waktu. Sistem hanya membuka kembali bagian yang perlu diperbaiki.
+
+Jika **Disetujui**, sistem menjalankan proses berikut:
+
+- Status peserta menjadi Lolos Seleksi Administrasi.
+- Status peserta berubah menjadi Aktif.
+- Peserta memperoleh akses penuh ke dashboard peserta.
+- Tahap CBT terbuka sesuai jadwal.
+- Menu informasi peserta diaktifkan.
+- Tombol bergabung ke grup WhatsApp resmi ditampilkan.
+- Notifikasi persetujuan dikirim melalui kanal yang benar-benar tersedia.
+
+Jika tidak disetujui, peserta tetap dapat mengakses portal untuk membaca status dan informasi keputusan yang boleh disampaikan.
+
+Jangan menghapus akun atau riwayat pengajuan hanya karena peserta tidak lolos.
+
+---
+
+# 4. PORTAL PESERTA
+
+Buat dashboard khusus untuk setiap peserta.
+
+Dashboard harus mobile-first, ringan, dan mudah digunakan.
+
+Menu utama:
+
+1. Dashboard.
+2. Profil Saya.
+3. Formulir Pendaftaran.
+4. Berkas Persyaratan.
+5. Status Seleksi.
+6. Jadwal Seleksi.
+7. Informasi dan Panduan.
+8. Pengumuman.
+9. Notifikasi.
+10. Grup WhatsApp.
+11. Riwayat Pendaftaran.
+12. Bantuan.
+
+### Tampilan dashboard
+
+Tampilkan:
+- Sapaan kepada peserta.
+- Nama dan nomor registrasi.
+- Status akun.
+- Status pendaftaran.
+- Program atau batch yang diikuti.
+- Progres seleksi.
+- Tahap yang sedang berlangsung.
+- Jadwal terdekat.
+- Pengumuman penting.
+- Notifikasi terbaru.
+
+Buat timeline seleksi berbentuk progress tracker.
+
+Contoh:
+
+1. Seleksi Administrasi.
+2. Seleksi CBT.
+3. Seleksi Video Profil.
+4. Pengumuman Kelulusan.
+
+Setiap tahapan menampilkan status:
+- Belum dimulai.
+- Sedang berlangsung.
+- Menunggu verifikasi.
+- Selesai.
+- Lolos.
+- Tidak lolos.
+- Perlu perbaikan.
+
+Status harus berasal dari database dan berubah sesuai tindakan panitia, bukan sekadar indikator dekoratif.
+
+---
+
+# 5. SISTEM SELEKSI WAJIB TIGA TAHAP
+
+Untuk konfigurasi awal DPBI, gunakan tiga tahapan utama berikut.
+
+Admin boleh mengubah jadwal, persyaratan, petunjuk, bobot, dan konfigurasi masing-masing tahap, tetapi jangan menambahkan tahap baru secara otomatis.
+
+## TAHAP 1 — SELEKSI ADMINISTRASI
+
+Tahap ini merupakan pemeriksaan formulir dan dokumen persyaratan peserta.
+
+Fitur:
+- Daftar seluruh peserta.
+- Pemeriksaan biodata.
+- Pratinjau dokumen.
+- Persetujuan dokumen.
+- Penolakan dokumen.
+- Permintaan perbaikan.
+- Catatan verifikator.
+- Riwayat pemeriksaan.
+- Verifikasi massal dengan konfirmasi.
+- Filter berdasarkan program, provinsi, dan status.
+
+Hasil tahap:
+- Lolos administrasi.
+- Perlu perbaikan.
+- Tidak lolos administrasi.
+
+Peserta yang lolos memperoleh status aktif dan akses ke tahapan CBT.
+
+## TAHAP 2 — SELEKSI COMPUTER BASED TEST (CBT)
+
+**CBT dikerjakan di website atau aplikasi eksternal, bukan dibangun sebagai mesin ujian di dalam portal pendaftaran ini.**
+
+Portal hanya berfungsi sebagai pusat informasi, pengarahan, pemantauan status, dan pencatatan hasil CBT.
+
+Buat halaman khusus CBT yang memuat:
+
+- Nama tahap.
+- Penjelasan seleksi.
+- Jadwal pelaksanaan.
+- Batas waktu.
+- Petunjuk teknis.
+- Ketentuan pengerjaan.
+- Informasi akun atau akses ujian jika diperlukan.
+- Tombol menuju website CBT eksternal.
+- Status keikutsertaan.
+- Status hasil.
+
+Tautan CBT eksternal harus dapat diatur oleh admin untuk setiap batch.
+
+Contoh tombol:
+
+**MASUK KE HALAMAN CBT**
+
+Sistem dapat membuka tautan pada tab baru.
+
+Admin dapat mengelola:
+- Jadwal CBT.
+- Tautan CBT.
+- Petunjuk pengerjaan.
+- Status pelaksanaan.
+- Nilai peserta.
+- Status kelulusan.
+- Catatan hasil.
+
+Jangan mengklaim peserta telah mengikuti CBT hanya karena menekan tautan. Status harus diperoleh dari integrasi yang benar-benar tersedia atau diperbarui oleh panitia melalui dashboard.
+
+Jika belum terdapat integrasi otomatis dengan platform CBT, sediakan input dan impor nilai oleh admin dengan audit log.
+
+## TAHAP 3 — SELEKSI VIDEO PROFIL
+
+Buat halaman seleksi video profil yang memiliki petunjuk lengkap, visual menarik, dan mudah dipahami peserta.
+
+Peserta wajib memenuhi persyaratan penyerahan video yang ditetapkan panitia.
+
+Sistem harus mendukung dua komponen:
+
+**A. Pengumpulan melalui portal**
+
+Peserta mengunggah video profil asli ke penyimpanan privat atau mengisi tautan video sesuai konfigurasi program.
+
+Sediakan:
+- Panduan pembuatan video.
+- Ketentuan konten.
+- Batas durasi.
+- Format dan resolusi.
+- Batas ukuran.
+- Tenggat waktu.
+- Ketentuan revisi.
+- Status pengumpulan.
+
+Semua persyaratan tersebut dapat diatur admin.
+
+**B. Publikasi melalui Instagram**
+
+Peserta juga diwajibkan memublikasikan video profil sesuai ketentuan Instagram DPBI.
+
+Ketentuan awal:
+- Video diunggah melalui akun Instagram peserta.
+- Publikasi dilakukan sesuai format dan ketentuan resmi panitia.
+- Peserta menggunakan fitur Collab dengan akun resmi DPBI `@dutapelajarberbudaya` jika fitur tersebut menjadi persyaratan periode terkait.
+- Peserta mengirimkan tautan postingan Instagram.
+- Peserta melampirkan bukti publikasi apabila diminta.
+
+Jangan menganggap fitur Collab berhasil hanya berdasarkan klaim peserta. Panitia harus dapat memeriksa tautan dan bukti yang dikirim.
+
+Buat status:
+- Belum mengirim.
+- Sudah mengirim.
+- Menunggu pemeriksaan.
+- Perlu perbaikan.
+- Diterima.
+- Tidak memenuhi ketentuan.
+
+### Penilaian video profil
+
+Sediakan rubrik penilaian yang dapat diatur admin, misalnya:
+- Kesesuaian dengan tema.
+- Kejelasan penyampaian.
+- Karakter dan kepribadian.
+- Kreativitas.
+- Gagasan dan kontribusi.
+- Kualitas penyajian.
+
+Admin dapat mengatur kriteria, bobot, rentang nilai, dan jumlah penilai.
+
+Nilai akhir harus tersimpan di backend dan perubahan nilai harus tercatat dalam audit log.
+
+---
+
+# 6. SISTEM AKUMULASI NILAI
+
+Bangun sistem rekapitulasi nilai yang fleksibel.
+
+Nilai dari setiap tahap dapat dikonfigurasi oleh admin.
+
+Contoh konfigurasi:
+- Seleksi Administrasi: memenuhi atau tidak memenuhi persyaratan.
+- CBT: nilai 0–100.
+- Video Profil: nilai 0–100.
+
+Jika tahap administrasi hanya berupa seleksi kelayakan, jangan memaksakan pemberian nilai numerik.
+
+Untuk tahap yang menggunakan nilai, admin dapat mengatur bobot masing-masing.
+
+Contoh:
+- CBT: 50%.
+- Video Profil: 50%.
+
+Rumus:
+
+`Nilai Akhir = (Nilai CBT × Bobot CBT) + (Nilai Video Profil × Bobot Video Profil)`
+
+Bobot harus dapat diubah dan total bobot wajib divalidasi sebelum seleksi dimulai.
+
+Sistem harus memiliki:
+- Nilai setiap tahap.
+- Nilai maksimum.
+- Bobot.
+- Nilai hasil pembobotan.
+- Total akumulasi.
+- Status kelulusan.
+- Peringkat jika dipublikasikan.
+- Catatan hasil resmi jika diizinkan.
+
+Ranking tidak boleh otomatis menjadi keputusan akhir. Admin harus memeriksa dan memfinalisasi hasil.
+
+Setiap perubahan nilai, bobot, status, dan keputusan harus tercatat dalam audit log, termasuk pengguna yang melakukan perubahan dan waktunya.
+
+---
+
+# 7. HALAMAN PENGUMUMAN KELULUSAN
+
+Bagian ini merupakan salah satu halaman terpenting dan harus mendapat perhatian desain khusus.
+
+Buat halaman pengumuman kelulusan dengan tampilan eksklusif, profesional, dan memiliki pengalaman visual yang berkesan.
+
+Contoh alamat:
+
+`/hasil-seleksi`
+
+atau
+
+`/pengumuman/hasil/{programSlug}`
+
+### Tampilan awal
+
+Gunakan hero section dengan judul besar:
+
+**PENGUMUMAN HASIL SELEKSI DPBI**
+
+Subjudul:
+
+Saatnya mengetahui hasil perjalananmu dalam proses Seleksi Duta Pelajar Berbudaya Indonesia.
+
+Buat sebuah header card utama dengan desain premium:
+
+**CEK KELULUSANMU SEKARANG**
+
+Desain harus menonjolkan:
+- Identitas DPBI.
+- Nama program dan batch.
+- Informasi tanggal pengumuman.
+- Ornamen grafis yang elegan.
+- Warna navy, putih, dan emas.
+- Animasi halus.
+- Hierarki informasi yang jelas.
+
+Sediakan formulir pencarian hasil menggunakan nomor registrasi dan kode verifikasi khusus atau autentikasi peserta.
+
+Jangan menggunakan nama lengkap saja sebagai metode pencarian hasil.
+
+### Animasi pengumuman
+
+Setelah identitas peserta terverifikasi dan tombol pengecekan ditekan:
+
+1. Tampilkan transisi pembukaan hasil.
+2. Tampilkan identitas program.
+3. Tampilkan nomor registrasi peserta.
+4. Tampilkan status hasil seleksi.
+5. Tampilkan ringkasan nilai dan hasil akhir.
+
+Buat animasi yang halus, profesional, dan tidak berlebihan.
+
+Gunakan animasi yang tetap nyaman untuk perangkat mobile dan hormati pengaturan `prefers-reduced-motion`.
+
+Jangan menampilkan informasi hasil sebelum autentikasi atau verifikasi peserta berhasil.
+
+### Jika dinyatakan LULUS
+
+Tampilkan halaman hasil dengan desain khusus:
+
+**SELAMAT!**
+
+**KAMU DINYATAKAN LULUS SEBAGAI PESERTA TERPILIH DUTA PELAJAR BERBUDAYA INDONESIA.**
+
+Tampilkan:
+- Nama peserta.
+- Nomor registrasi.
+- Program dan batch.
+- Status kelulusan.
+- Nomor atau peringkat peserta jika ditetapkan dan boleh dipublikasikan.
+- Tanggal pengumuman.
+- Ucapan resmi.
+- Informasi tindak lanjut.
+
+Gunakan animasi perayaan yang elegan dan tidak mengganggu aksesibilitas.
+
+### Jika dinyatakan TIDAK LULUS
+
+Tampilkan halaman hasil dengan desain yang tetap profesional, sopan, dan menghargai usaha peserta.
+
+Contoh:
+
+**TERIMA KASIH TELAH BERPROSES BERSAMA DPBI**
+
+Kami mengapresiasi partisipasi dan usaha yang telah kamu berikan dalam seluruh rangkaian seleksi.
+
+Tampilkan status hasil secara jelas tanpa mempermalukan peserta atau menampilkan hasil peserta lain.
+
+### Rincian hasil nilai
+
+Setelah status kelulusan tampil, sediakan bagian:
+
+**RINCIAN HASIL SELEKSI**
+
+Tampilkan jika diizinkan oleh kebijakan publikasi:
+- Hasil seleksi administrasi.
+- Nilai CBT.
+- Nilai video profil.
+- Bobot masing-masing tahap.
+- Nilai hasil pembobotan.
+- Total akumulasi nilai.
+- Peringkat akhir jika dipublikasikan.
+- Keterangan hasil.
+- Catatan resmi yang boleh disampaikan kepada peserta.
+
+Tampilkan perhitungan nilai secara transparan. Jangan menampilkan catatan internal juri, data peserta lain, atau informasi yang tidak diizinkan untuk dipublikasikan.
+
+Jika suatu nilai tidak tersedia atau memang tidak dipublikasikan, jangan menampilkan angka nol sebagai penggantinya.
+
+Tambahkan fitur:
+- Unduh bukti hasil seleksi jika dikonfigurasi.
+- Cetak hasil.
+- Bagikan hasil melalui tautan yang aman.
+- Lihat pengumuman resmi.
+- Informasi langkah selanjutnya bagi peserta yang lulus.
+
+Admin harus dapat menentukan kapan pengumuman hasil dibuka, siapa yang dapat melihatnya, dan rincian nilai mana yang boleh dipublikasikan.
+
+---
+
+# 8. GRUP WHATSAPP DAN PUSAT INFORMASI
+
+Komunikasi peserta merupakan bagian penting dari sistem.
+
+Buat modul informasi yang dapat menampilkan informasi yang sama dengan pengumuman resmi yang disampaikan melalui kanal komunikasi DPBI.
+
+### Tombol WhatsApp
+
+Setelah peserta disetujui pada tahap administrasi, tampilkan tombol:
+
+**GABUNG GRUP WHATSAPP RESMI**
+
+Tautan grup harus dikelola oleh admin dan terhubung dengan program atau batch terkait.
+
+Aturan:
+- Tautan tidak ditampilkan pada halaman publik.
+- Hanya peserta yang memenuhi ketentuan yang dapat melihatnya.
+- Admin dapat mengganti tautan grup.
+- Admin dapat menonaktifkan tautan.
+- Peserta mendapatkan petunjuk bergabung.
+- Sistem tidak mengklaim peserta telah masuk grup hanya karena menekan tombol.
+
+Apabila tersedia beberapa grup, admin dapat mengatur grup berdasarkan batch atau kategori peserta.
+
+### Informasi di website
+
+Sediakan pusat informasi peserta yang memuat:
+- Pengumuman resmi.
+- Petunjuk seleksi.
+- Perubahan jadwal.
+- Informasi CBT.
+- Panduan video profil.
+- Pengingat tenggat waktu.
+- Informasi teknis.
+- Informasi kegiatan lanjutan.
+
+Informasi yang disampaikan melalui WhatsApp sebaiknya juga tersedia di portal agar peserta yang tertinggal informasi tetap dapat mengaksesnya.
+
+Website menjadi sumber informasi resmi yang dapat ditelusuri kembali.
+
+---
+
+# 9. DASHBOARD ADMIN DAN PANITIA
+
+Bangun dashboard administrasi yang lengkap dan mudah digunakan.
+
+Role minimal:
+
+1. Super Admin.
+2. Admin Program.
+3. Admin Pendaftaran.
+4. Verifikator Administrasi.
+5. Tim CBT.
+6. Penilai Video Profil.
+7. Tim Finalisasi Hasil.
+8. Pengelola Pengumuman.
+9. Viewer/Monitoring.
+
+Setiap role wajib memiliki permission yang jelas berdasarkan program dan tahapan.
+
+### Modul dashboard
+
+**A. Overview**
+- Total pendaftar.
+- Total peserta aktif.
+- Jumlah menunggu verifikasi.
+- Jumlah perlu perbaikan.
+- Jumlah lolos administrasi.
+- Jumlah peserta mengikuti CBT.
+- Jumlah peserta mengumpulkan video.
+- Jumlah peserta finalisasi.
+- Statistik berdasarkan provinsi.
+- Aktivitas panitia.
+
+**B. Manajemen Program**
+- Buat program.
+- Ubah program.
+- Duplikasi program.
+- Atur batch.
+- Atur status pendaftaran.
+- Atur jadwal.
+- Atur kuota.
+- Atur wilayah.
+- Atur persyaratan.
+- Atur tahapan.
+- Atur pengumuman.
+- Arsipkan program.
+
+**C. Form Builder**
+- Tambah pertanyaan.
+- Ubah pertanyaan.
+- Hapus pertanyaan.
+- Mengatur wajib atau opsional.
+- Dropdown.
+- Pilihan tunggal dan ganda.
+- Isian panjang dan pendek.
+- Upload dokumen.
+- Persetujuan.
+- Validasi.
+- Conditional logic.
+- Preview formulir.
+
+**D. Manajemen Dokumen**
+- Mengelola daftar berkas.
+- Melihat dokumen peserta.
+- Memverifikasi dokumen.
+- Meminta revisi.
+- Mencatat alasan penolakan.
+- Mengatur tenggat revisi.
+- Memproses verifikasi massal.
+
+**E. Manajemen Seleksi**
+- Mengatur CBT.
+- Mengatur tautan ujian eksternal.
+- Memasukkan atau mengimpor nilai CBT.
+- Mengelola pengumpulan video profil.
+- Mengelola penilai.
+- Mengatur rubrik.
+- Menilai peserta.
+- Mengelola bobot.
+- Melakukan finalisasi hasil.
+
+**F. Manajemen Pengumuman**
+- Membuat pengumuman.
+- Menjadwalkan publikasi.
+- Mengatur target peserta.
+- Mengatur lampiran.
+- Mengatur publikasi hasil seleksi.
+- Mengatur rincian nilai yang dapat dilihat.
+
+**G. Manajemen WhatsApp**
+- Mengatur tautan grup.
+- Mengatur grup berdasarkan batch.
+- Mengatur siapa yang dapat melihat tautan.
+- Mengubah atau menonaktifkan tautan.
+
+**H. Laporan**
+- Ekspor daftar peserta.
+- Ekspor peserta per wilayah.
+- Ekspor status administrasi.
+- Ekspor hasil CBT.
+- Ekspor hasil video.
+- Ekspor akumulasi nilai.
+- Ekspor hasil kelulusan.
+- Ekspor laporan PDF, CSV, dan XLSX.
+
+---
+
+# 10. WEBSITE PUBLIK
+
+Buat halaman publik yang informatif, profesional, dan menjadi pintu masuk pendaftaran.
+
+Halaman minimal:
+
+1. Beranda.
+2. Tentang DPBI.
+3. Tentang Program.
+4. Program Seleksi.
+5. Detail Program.
+6. Persyaratan.
+7. Tahapan Seleksi.
+8. Jadwal.
+9. Benefit.
+10. FAQ.
+11. Panduan Pendaftaran.
+12. Pengumuman.
+13. Hasil Seleksi.
+14. Kontak Resmi.
+
+### Beranda
+
+Gunakan struktur:
+
+- Header/navbar.
+- Hero utama.
+- Informasi program yang sedang dibuka.
+- Tombol Daftar Sekarang.
+- Statistik peserta jika datanya boleh dipublikasikan.
+- Tahapan seleksi.
+- Persyaratan.
+- Benefit.
+- Jadwal.
+- FAQ.
+- Pengumuman terbaru.
+- Footer.
+
+Semua konten harus dapat dikelola melalui CMS.
+
+### Detail Program
+
+Setiap program memiliki:
+- Nama program.
+- Batch.
+- Tema.
+- Deskripsi.
+- Tujuan.
+- Sasaran peserta.
+- Kuota.
+- Wilayah.
+- Persyaratan.
+- Benefit.
+- Jadwal.
+- Tahapan seleksi.
+- Status pendaftaran.
+- Tombol Daftar Sekarang.
+
+Status program:
+- Segera Dibuka.
+- Dibuka.
+- Ditutup.
+- Dalam Seleksi.
+- Pengumuman.
+- Selesai.
+- Diarsipkan.
+
+---
+
+# 11. SISTEM NOTIFIKASI
+
+Buat notifikasi dalam aplikasi dan email apabila layanan email telah diverifikasi tersedia.
+
+Contoh notifikasi:
+- Formulir berhasil dikirim.
+- Berkas belum lengkap.
+- Pengajuan berhasil diterima.
+- Berkas sedang diverifikasi.
+- Berkas perlu perbaikan.
+- Lolos administrasi.
+- CBT segera dimulai.
+- Jadwal berubah.
+- Video profil diterima.
+- Pengumuman hasil seleksi telah terbit.
+
+Sediakan:
+- Template pesan.
+- Antrean pengiriman.
+- Riwayat pengiriman.
+- Status berhasil atau gagal.
+- Retry.
+- Pengaturan notifikasi.
+
+Jangan mengklaim email terkirim jika provider belum mengonfirmasi keberhasilannya.
+
+---
+
+# 12. KEAMANAN DAN PERLINDUNGAN DATA
+
+Terapkan:
+- Password hashing aman.
+- Session management.
+- Rate limiting.
+- Proteksi brute force.
+- CSRF protection jika relevan.
+- Validasi backend.
+- Sanitasi input.
+- RBAC.
+- Pembatasan akses per program.
+- Pemeriksaan izin pada setiap berkas.
+- File type validation.
+- Batas ukuran upload.
+- Audit log.
+- Backup.
+- Recovery.
+- Environment variables.
+- Kebijakan retensi data.
+- Mekanisme koreksi dan penghapusan data.
+
+Data peserta harus privat.
+
+Jangan menampilkan:
+- Nomor identitas.
+- Alamat lengkap.
+- Nomor telepon.
+- Email pribadi.
+- Dokumen pribadi.
+- Catatan internal penilai.
+- Nilai peserta lain.
+
+Untuk peserta di bawah 18 tahun, sediakan mekanisme persetujuan orang tua/wali dan perlindungan data sesuai kebutuhan program.
+
+---
+
+# 13. UI/UX DESIGN SYSTEM
+
+Gunakan desain institusional modern yang mencerminkan organisasi kepemudaan nasional.
+
+Palet utama:
+- Navy.
+- Putih.
+- Emas.
+- Abu-abu netral.
+
+Karakter desain:
+- Modern.
+- Profesional.
+- Elegan.
+- Bersih.
+- Responsif.
+- Terstruktur.
+- Tidak terlalu ramai.
+- Tidak seperti template dashboard generik.
+
+Gunakan card modern, border halus, bayangan terbatas, dan glassmorphism secara proporsional.
+
+### Website publik
+Tampilan informatif dengan hero yang kuat dan CTA yang terlihat jelas.
+
+### Formulir
+Tampilan sederhana, bertahap, dan nyaman digunakan melalui perangkat seluler.
+
+### Dashboard peserta
+Gunakan kartu status, progress tracker, timeline, dan informasi penting yang mudah ditemukan.
+
+### Dashboard admin
+Gunakan sidebar, tabel yang nyaman dibaca, filter, pencarian, detail peserta, dan panel verifikasi.
+
+### Halaman kelulusan
+Berikan perhatian desain paling tinggi pada halaman ini.
+
+Hasil seleksi harus ditampilkan dengan visual yang berkesan, tetapi tetap profesional dan mudah dibaca.
+
+Pastikan seluruh halaman mendukung desktop, tablet, dan mobile.
+
+---
+
+# 14. PENGUJIAN WAJIB
+
+Sebelum menyatakan aplikasi siap digunakan, uji:
+
+1. Pengiriman formulir awal.
+2. Pembuatan nomor registrasi.
+3. Pembuatan akses portal peserta.
+4. Pengisian dokumen.
+5. Penyimpanan draft.
+6. Pengiriman berkas.
+7. Verifikasi administrasi.
+8. Permintaan revisi.
+9. Aktivasi status peserta.
+10. Pembatasan akses tahap CBT.
+11. Tautan CBT eksternal.
+12. Pencatatan hasil CBT.
+13. Pengumpulan video profil.
+14. Pemeriksaan tautan Instagram.
+15. Penilaian video.
+16. Penghitungan akumulasi.
+17. Finalisasi kelulusan.
+18. Pengumuman hasil.
+19. Pemeriksaan keamanan halaman hasil.
+20. Ekspor laporan.
+21. Notifikasi.
+22. Integrasi storage.
+23. Kegagalan storage.
+24. Hak akses setiap role.
+25. Audit log.
+26. Responsivitas perangkat.
+
+Pastikan peserta tidak dapat melihat berkas peserta lain, mengubah nilai, melewati tahap seleksi, atau mengakses informasi yang tidak menjadi haknya.
+
+Uji pula agar satu program tidak dapat membaca data program lain tanpa izin.
+
+---
+
+# 15. TAHAP PENGEMBANGAN
+
+Kerjakan secara bertahap. Jangan langsung mengklaim seluruh sistem selesai.
+
+**Tahap 1 — Audit**
+- Audit repository.
+- Audit stack dan struktur backend.
+- Audit database.
+- Audit OpenAPI SATU DPBI.
+- Audit autentikasi dan scopes.
+- Audit Central Storage.
+- Buat ERD.
+- Buat arsitektur aplikasi.
+- Buat rencana keamanan.
+
+**Tahap 2 — Fondasi**
+- Database dan migration.
+- Autentikasi.
+- Akun peserta.
+- Role dan permission.
+- Layout publik.
+- Layout peserta.
+- Layout admin.
+
+**Tahap 3 — Pendaftaran**
+- CMS program.
+- Formulir dinamis.
+- Pembuatan nomor registrasi.
+- Portal peserta.
+- Upload dokumen.
+- Verifikasi administrasi.
+- Aktivasi peserta.
+
+**Tahap 4 — Seleksi**
+- Modul CBT eksternal.
+- Pencatatan nilai CBT.
+- Pengumpulan video profil.
+- Pemeriksaan Instagram.
+- Penilaian video.
+- Akumulasi nilai.
+
+**Tahap 5 — Pengumuman**
+- Finalisasi hasil.
+- Halaman cek kelulusan.
+- Animasi hasil.
+- Rincian nilai.
+- Bukti hasil seleksi.
+- Pengumuman personal.
+
+**Tahap 6 — Operasional**
+- WhatsApp group link.
+- Notifikasi.
+- Pusat informasi.
+- CMS.
+- Laporan.
+- Ekspor.
+
+**Tahap 7 — Integrasi dan QA**
+- Central Storage.
+- Signed URL.
+- Email jika tersedia.
+- Integrasi SATU DPBI jika disetujui.
+- Pengujian keamanan.
+- Pengujian proses.
+- Backup.
+- Deployment.
+- Dokumentasi.
+
+---
+
+# 16. ATURAN TIDAK BOLEH DILANGGAR
+
+1. Jangan hanya membuat mockup frontend.
+2. Jangan membuat tombol yang tidak berfungsi.
+3. Jangan menggunakan data dummy sebagai data produksi.
+4. Jangan mengarang endpoint SATU DPBI.
+5. Jangan menaruh API key pada frontend.
+6. Jangan menyimpan dokumen peserta secara publik.
+7. Jangan membuat mesin CBT di dalam portal ini.
+8. Jangan menganggap klik tautan CBT sebagai bukti peserta telah mengikuti ujian.
+9. Jangan menganggap video Instagram telah memenuhi ketentuan tanpa pemeriksaan.
+10. Jangan mengaktifkan peserta sebelum persetujuan administrasi.
+11. Jangan mengubah nilai tanpa audit log.
+12. Jangan memublikasikan nilai peserta lain.
+13. Jangan menjadikan ranking otomatis sebagai keputusan akhir.
+14. Jangan menyinkronkan seluruh pendaftar ke Personalia SATU DPBI.
+15. Jangan mengubah database internal SATU DPBI secara langsung.
+16. Jangan menghapus data produksi selama pengembangan.
+17. Jangan membuat fitur yang hanya terlihat aktif tetapi tidak memiliki backend.
+18. Seluruh jadwal, persyaratan, formulir, bobot, grup WhatsApp, dan konten harus dapat dikelola admin.
+19. Integrasi gagal tidak boleh menyebabkan data pendaftaran hilang.
+20. Setiap keputusan penting harus dapat ditelusuri.
+
+---
+
+# 17. HASIL AKHIR
+
+Aplikasi harus menghasilkan satu platform pendaftaran dan seleksi DPBI yang dapat digunakan secara operasional, meliputi:
+
+- Website publik.
+- Formulir pendaftaran langsung.
+- Sistem pembuatan nomor registrasi.
+- Akun portal peserta.
+- Sistem upload dokumen dinamis.
+- Verifikasi administrasi.
+- Aktivasi peserta.
+- Portal peserta.
+- Informasi CBT eksternal.
+- Pengumpulan video profil.
+- Pemeriksaan Instagram.
+- Penilaian.
+- Akumulasi nilai.
+- Sistem finalisasi hasil.
+- Halaman cek kelulusan dengan animasi.
+- Rincian nilai peserta.
+- Pengumuman.
+- Informasi grup WhatsApp.
+- Dashboard admin.
+- CMS.
+- Laporan dan ekspor.
+- Integrasi Central Storage.
+- Dokumentasi teknis.
+- Dokumentasi administrator.
+- Panduan deployment.
+- Laporan pengujian.
+
+## INSTRUKSI PERTAMA
+
+Mulailah dari Tahap 1.
+
+Lakukan audit repository, stack, database, dan kemampuan API SATU DPBI terlebih dahulu. Sampaikan hasil audit, arsitektur, ERD, rancangan alur pengguna, dan daftar endpoint yang benar-benar dapat digunakan.
+
+Setelah fondasi disetujui, lanjutkan implementasi secara bertahap.
+
+**Target akhirnya bukan sekadar website pendaftaran, melainkan sistem operasional rekrutmen dan seleksi Duta DPBI dari pengisian formulir pertama sampai hasil kelulusan diumumkan dan peserta dapat melanjutkan proses sebagai Duta terpilih.**

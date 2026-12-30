@@ -1,0 +1,6 @@
+{
+  "name": "Portal Pendaftaran dan Seleksi DPBI",
+  "description": "Platform independen pendaftaran, verifikasi administrasi, seleksi CBT eksternal, seleksi video profil, akumulasi nilai, dan pengumuman kelulusan Duta Pelajar Berbudaya Indonesia (DPBI) terintegrasi dengan SATU DPBI Central Storage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
