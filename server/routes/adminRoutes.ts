@@ -1,10 +1,13 @@
 import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
 import multer from 'multer';
 import * as XLSX from 'xlsx';
-import { db, hashPasswordSync, verifyPasswordSync } from '../db';
+import { PRIVATE_VAULT_DIR, db, hashPasswordSync, purgeExpiredSupportMessages, verifyPasswordSync } from '../db';
 import {
   type AuthenticatedRequest,
   clearSessionCookie,
+  extractAuthFromRequest,
   rateLimit,
   requirePermission,
   requireStaff,
@@ -28,10 +31,11 @@ import {
 import { triggerParticipantNotification } from '../notifications';
 import { buildAdminReportPdf } from '../pdfGenerator';
 import { adminCmsRouter } from './adminCmsRoutes';
-import type { AdminRoleKey } from '../../src/types';
+import type { AdminRoleKey, DuplicateWarning } from '../../src/types';
 
 export const adminRouter = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+const chatUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 6 * 1024 * 1024 } });
 
 function getStaffDisplay(userId: number) {
   const row = db
@@ -40,12 +44,74 @@ function getStaffDisplay(userId: number) {
   return row;
 }
 
-adminRouter.get('/auth-state', (_req, res) => {
+function findDuplicateWarnings(reg: any): DuplicateWarning[] {
+  const warnings: DuplicateWarning[] = [];
+  const others = db
+    .prepare('SELECT id, registration_number, full_name, email, nisn, birth_date FROM registrations WHERE id != ?')
+    .all(reg.id) as Array<{ id: number; registration_number: string; full_name: string; email: string; nisn: string; birth_date: string }>;
+
+  const regEmail = String(reg.email || '').trim().toLowerCase();
+  const regNisn = String(reg.nisn || '').trim();
+  const regName = String(reg.full_name || '').trim().toLowerCase();
+  const regDob = String(reg.birth_date || '').trim();
+
+  for (const o of others) {
+    if (regEmail && String(o.email || '').trim().toLowerCase() === regEmail) {
+      warnings.push({
+        matchType: 'email',
+        otherRegistrationId: o.id,
+        otherRegistrationNumber: o.registration_number,
+        otherFullName: o.full_name,
+        reason: `Email sama dengan pendaftaran ${o.registration_number}`,
+      });
+    } else if (regNisn && String(o.nisn || '').trim() === regNisn) {
+      warnings.push({
+        matchType: 'nisn',
+        otherRegistrationId: o.id,
+        otherRegistrationNumber: o.registration_number,
+        otherFullName: o.full_name,
+        reason: `NISN sama (${regNisn}) dengan pendaftaran ${o.registration_number}`,
+      });
+    } else if (
+      regName &&
+      regDob &&
+      String(o.full_name || '').trim().toLowerCase() === regName &&
+      String(o.birth_date || '').trim() === regDob
+    ) {
+      warnings.push({
+        matchType: 'name_birthdate',
+        otherRegistrationId: o.id,
+        otherRegistrationNumber: o.registration_number,
+        otherFullName: o.full_name,
+        reason: `Nama & tanggal lahir identik dengan ${o.registration_number}`,
+      });
+    }
+  }
+  return warnings;
+}
+
+adminRouter.get('/auth-state', (req, res) => {
   const staffCount = (db.prepare('SELECT COUNT(*) as cnt FROM staff_accounts').get() as { cnt: number }).cnt;
   const envPasscodeSet = Boolean((process.env.ADMIN_BOOTSTRAP_PASSCODE || '').trim());
+  let staffProfile: Record<string, any> | null = null;
+  const session = extractAuthFromRequest(req, 'staff');
+  if (session) {
+    const staff = getStaffDisplay(session.userId);
+    if (staff) {
+      staffProfile = {
+        userId: staff.id,
+        fullName: staff.full_name,
+        email: staff.email,
+        roleKey: staff.role_key,
+        roleLabel: ADMIN_ROLE_LABELS[staff.role_key],
+        permissions: ROLE_PERMISSIONS[staff.role_key],
+      };
+    }
+  }
   res.json({
     needsBootstrap: staffCount === 0 && !envPasscodeSet,
     envPasscodeConfigured: envPasscodeSet,
+    staff: staffProfile,
   });
 });
 
@@ -725,22 +791,33 @@ adminRouter.get('/registrations', requirePermission('participants_read'), (req, 
     `)
     .all(...params) as any[];
 
-  res.json({ registrations: rows });
+  const enriched = rows.map((r) => ({
+    ...r,
+    duplicate_warning_count: findDuplicateWarnings(r).length,
+  }));
+
+  res.json({ registrations: enriched });
 });
 
 adminRouter.get('/registrations/:regId', requirePermission('participants_read'), (req, res) => {
   const regId = Number(req.params.regId);
-  const reg = db.prepare('SELECT * FROM registrations WHERE id = ?').get(regId) as any;
+  const reg = db.prepare('SELECT r.*, p.name as program_name, p.batch_name FROM registrations r JOIN programs p ON p.id = r.program_id WHERE r.id = ?').get(regId) as any;
   if (!reg) return res.status(404).json({ error: 'Peserta tidak ditemukan.' });
 
   const answers = db.prepare('SELECT field_key, answer_value FROM form_answers WHERE registration_id = ?').all(regId);
   const docs = db
     .prepare(`
-      SELECT d.*, dr.name as requirement_name, dr.is_required
+      SELECT d.*, dr.name as requirement_name, dr.doc_key, dr.is_required
       FROM participant_documents d
       JOIN document_requirements dr ON dr.id = d.requirement_id
       WHERE d.registration_id = ?
     `)
+    .all(regId);
+  const docRequirements = db
+    .prepare('SELECT * FROM document_requirements WHERE program_id = ? ORDER BY sort_order ASC, id ASC')
+    .all(reg.program_id);
+  const documentVersions = db
+    .prepare('SELECT id, registration_id, requirement_id, version_number, original_filename, mime_type, file_size_bytes, verification_status, revision_note, uploaded_at FROM document_versions WHERE registration_id = ? ORDER BY version_number DESC, id DESC')
     .all(regId);
   const cbt = db.prepare('SELECT * FROM cbt_records WHERE registration_id = ?').get(regId);
   const video = db.prepare('SELECT * FROM video_submissions WHERE registration_id = ?').get(regId);
@@ -757,8 +834,29 @@ adminRouter.get('/registrations/:regId', requirePermission('participants_read'),
   const auditHistory = db
     .prepare("SELECT * FROM audit_logs WHERE entity_type = 'registration' AND entity_id = ? ORDER BY id DESC LIMIT 30")
     .all(String(regId));
+  const changeRequests = db
+    .prepare('SELECT * FROM change_requests WHERE registration_id = ? ORDER BY id DESC')
+    .all(regId);
+  const supportConversations = db
+    .prepare('SELECT * FROM support_conversations WHERE registration_id = ? OR user_id = ? ORDER BY last_message_at DESC')
+    .all(regId, reg.user_id);
+  const duplicateWarnings = findDuplicateWarnings(reg);
 
-  res.json({ registration: reg, answers, docs, cbt, video, rubricScores, finalResult, auditHistory });
+  res.json({
+    registration: reg,
+    answers,
+    docs,
+    docRequirements,
+    documentVersions,
+    cbt,
+    video,
+    rubricScores,
+    finalResult,
+    auditHistory,
+    changeRequests,
+    supportConversations,
+    duplicateWarnings,
+  });
 });
 
 adminRouter.get('/documents/:docId/view', requirePermission('participants_read'), async (req, res) => {
@@ -794,6 +892,25 @@ adminRouter.post('/documents/:docId/review', requirePermission('documents_review
     SET verification_status = ?, revision_note = ?, verified_by = ?, verified_at = datetime('now')
     WHERE id = ?
   `).run(status, revisionNote ? String(revisionNote).trim() : null, req.auth!.userId, docId);
+
+  // Sync status to latest version log
+  db.prepare(`
+    UPDATE document_versions
+    SET verification_status = ?, revision_note = ?
+    WHERE id = (
+      SELECT id FROM document_versions WHERE registration_id = ? AND requirement_id = ? ORDER BY version_number DESC LIMIT 1
+    )
+  `).run(status, revisionNote ? String(revisionNote).trim() : null, doc.registration_id, doc.requirement_id);
+
+  // If marked needs_revision, keep registration open specifically for that flagged doc
+  if (status === 'needs_revision') {
+    db.prepare(`
+      UPDATE registrations
+      SET admin_status = CASE WHEN admin_status IN ('menunggu_verifikasi','draft') THEN 'perlu_perbaikan' ELSE admin_status END,
+          updated_at = datetime('now')
+      WHERE id = ?
+    `).run(doc.registration_id);
+  }
 
   const staff = getStaffDisplay(req.auth!.userId)!;
   writeAuditLog({
@@ -1358,17 +1475,18 @@ adminRouter.post('/results/:regId/sync-personalia', requirePermission('personali
     certificateCode: row.certificate_code,
   };
   try {
-    const syncRes = await submitPersonaliaToSatu(payload);
+    const idempotencyKey = `dpbi-personalia-${regId}-${row.registration_number}`;
+    const syncRes = await submitPersonaliaToSatu(payload, idempotencyKey);
     if (!syncRes.synced) {
       db.prepare(
-        'INSERT INTO satu_sync_logs (registration_id, sync_type, status, request_payload_json, error_message, triggered_by) VALUES (?, ?, ?, ?, ?, ?)'
-      ).run(regId, 'personalia_single', 'failed', JSON.stringify(payload), syncRes.reason || 'API key belum disetel', staff.full_name);
+        'INSERT INTO satu_sync_logs (registration_id, sync_type, status, request_payload_json, error_message, triggered_by, idempotency_key) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      ).run(regId, 'personalia_single', 'failed', JSON.stringify(payload), syncRes.reason || 'API key belum disetel', staff.full_name, idempotencyKey);
       return res.status(400).json({ error: syncRes.reason });
     }
     db.prepare("UPDATE final_results SET synced_personalia_at = datetime('now') WHERE registration_id = ?").run(regId);
     db.prepare(
-      'INSERT INTO satu_sync_logs (registration_id, sync_type, status, request_payload_json, response_json, triggered_by) VALUES (?, ?, ?, ?, ?, ?)'
-    ).run(regId, 'personalia_single', 'success', JSON.stringify(payload), JSON.stringify(syncRes.response), staff.full_name);
+      'INSERT INTO satu_sync_logs (registration_id, sync_type, status, request_payload_json, response_json, triggered_by, idempotency_key) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(regId, 'personalia_single', 'success', JSON.stringify(payload), JSON.stringify(syncRes.response), staff.full_name, idempotencyKey);
     writeAuditLog({
       actorId: staff.id,
       actorName: staff.full_name,
@@ -1700,4 +1818,238 @@ adminRouter.get('/audit-logs', requirePermission('audit_read'), (_req, res) => {
 adminRouter.get('/integrations/satu-status', requirePermission('overview'), async (_req, res) => {
   const status = await inspectSatuGatewayStatus();
   res.json(status);
+});
+
+// Change Requests Management
+adminRouter.get('/change-requests', requirePermission('participants_read'), (_req, res) => {
+  const rows = db
+    .prepare(`
+      SELECT cr.*, r.registration_number, r.full_name as participant_name
+      FROM change_requests cr
+      JOIN registrations r ON r.id = cr.registration_id
+      ORDER BY CASE WHEN cr.status = 'menunggu' THEN 0 ELSE 1 END, cr.id DESC
+    `)
+    .all() as any[];
+  res.json({
+    changeRequests: rows.map((c) => ({
+      id: c.id,
+      registrationId: c.registration_id,
+      registrationNumber: c.registration_number,
+      participantName: c.participant_name,
+      fieldKey: c.field_key,
+      currentValue: c.current_value,
+      requestedValue: c.requested_value,
+      reason: c.reason,
+      status: c.status,
+      adminNote: c.admin_note,
+      reviewedBy: c.reviewed_by,
+      reviewedAt: c.reviewed_at,
+      createdAt: c.created_at,
+    })),
+  });
+});
+
+adminRouter.post('/change-requests/:id/resolve', requirePermission('registration_manage'), (req: AuthenticatedRequest, res) => {
+  const id = Number(req.params.id);
+  const cr = db.prepare('SELECT * FROM change_requests WHERE id = ?').get(id) as any;
+  if (!cr) return res.status(404).json({ error: 'Permohonan koreksi data tidak ditemukan.' });
+
+  const { status, adminNote } = req.body || {};
+  if (!['disetujui', 'ditolak'].includes(String(status))) {
+    return res.status(400).json({ error: 'Keputusan permohonan harus disetujui atau ditolak.' });
+  }
+
+  const colMap: Record<string, string> = {
+    fullName: 'full_name',
+    birthPlace: 'birth_place',
+    birthDate: 'birth_date',
+    nisn: 'nisn',
+    schoolOrInstitution: 'school_or_institution',
+    province: 'province',
+    city: 'city',
+    whatsapp: 'whatsapp',
+  };
+
+  const staff = getStaffDisplay(req.auth!.userId)!;
+  db.transaction(() => {
+    db.prepare('UPDATE change_requests SET status = ?, admin_note = ?, reviewed_by = ?, reviewed_at = datetime(\'now\') WHERE id = ?').run(
+      status,
+      adminNote ? String(adminNote).trim() : null,
+      staff.id,
+      id
+    );
+    if (status === 'disetujui' && colMap[cr.field_key]) {
+      const targetCol = colMap[cr.field_key];
+      db.prepare(`UPDATE registrations SET ${targetCol} = ?, updated_at = datetime('now') WHERE id = ?`).run(
+        cr.requested_value,
+        cr.registration_id
+      );
+      db.prepare(`
+        INSERT INTO form_answers (registration_id, field_key, answer_value) VALUES (?, ?, ?)
+        ON CONFLICT(registration_id, field_key) DO UPDATE SET answer_value = excluded.answer_value
+      `).run(cr.registration_id, cr.field_key, cr.requested_value);
+    }
+  })();
+
+  writeAuditLog({
+    actorId: staff.id,
+    actorName: staff.full_name,
+    actorRole: staff.role_key,
+    action: status === 'disetujui' ? 'CHANGE_REQUEST_APPROVED' : 'CHANGE_REQUEST_REJECTED',
+    entityType: 'registration',
+    entityId: cr.registration_id,
+    after: { fieldKey: cr.field_key, requestedValue: cr.requested_value, status },
+    req,
+  });
+
+  res.json({ ok: true });
+});
+
+// Admin Support Live Chat Help Center (with 7-day automatic purge)
+adminRouter.get('/support/conversations', requirePermission('aspirations_manage'), (req, res) => {
+  purgeExpiredSupportMessages();
+  const status = req.query.status ? String(req.query.status) : '';
+  const where = status ? 'WHERE sc.status = ?' : '';
+  const args = status ? [status] : [];
+
+  const rows = db
+    .prepare(`
+      SELECT sc.*, u.full_name as participant_name, u.email as participant_email,
+        r.registration_number, s.full_name as assigned_staff_name,
+        (SELECT COUNT(*) FROM support_messages sm WHERE sm.conversation_id = sc.id AND sm.sender_type = 'participant' AND sm.is_read = 0) as unread_count
+      FROM support_conversations sc
+      JOIN users u ON u.id = sc.user_id
+      LEFT JOIN registrations r ON r.id = sc.registration_id
+      LEFT JOIN users s ON s.id = sc.assigned_staff_id
+      ${where}
+      ORDER BY CASE WHEN sc.status = 'menunggu_balasan' THEN 0 ELSE 1 END, sc.last_message_at DESC
+    `)
+    .all(...args) as any[];
+
+  res.json({
+    conversations: rows.map((r) => ({
+      id: r.id,
+      userId: r.user_id,
+      registrationId: r.registration_id,
+      registrationNumber: r.registration_number || null,
+      participantName: r.participant_name,
+      participantEmail: r.participant_email,
+      category: r.category,
+      subject: r.subject,
+      status: r.status,
+      assignedStaffId: r.assigned_staff_id,
+      assignedStaffName: r.assigned_staff_name || null,
+      internalNote: r.internal_note,
+      lastMessageAt: r.last_message_at,
+      createdAt: r.created_at,
+      unreadCount: r.unread_count || 0,
+    })),
+  });
+});
+
+adminRouter.get('/support/conversations/:id/messages', requirePermission('aspirations_manage'), (req, res) => {
+  purgeExpiredSupportMessages();
+  const convId = Number(req.params.id);
+  const conv = db.prepare('SELECT * FROM support_conversations WHERE id = ?').get(convId) as any;
+  if (!conv) return res.status(404).json({ error: 'Percakapan tidak ditemukan.' });
+
+  db.prepare("UPDATE support_messages SET is_read = 1, read_at = COALESCE(read_at, datetime('now')) WHERE conversation_id = ? AND sender_type = 'participant' AND is_read = 0").run(convId);
+
+  const msgs = (
+    db.prepare('SELECT * FROM support_messages WHERE conversation_id = ? ORDER BY id ASC').all(convId) as any[]
+  ).map((m) => ({
+    id: m.id,
+    conversationId: m.conversation_id,
+    senderType: m.sender_type,
+    senderUserId: m.sender_user_id,
+    senderName: m.sender_name,
+    messageText: m.message_text,
+    attachmentFilename: m.attachment_filename,
+    attachmentMime: m.attachment_mime,
+    attachmentSizeBytes: m.attachment_size_bytes,
+    isRead: Boolean(m.is_read),
+    readAt: m.read_at,
+    createdAt: m.created_at,
+    expiresAt: m.expires_at,
+  }));
+
+  res.json({ conversation: conv, messages: msgs });
+});
+
+adminRouter.post('/support/conversations/:id/messages', requirePermission('aspirations_manage'), chatUpload.single('file'), (req: AuthenticatedRequest, res) => {
+  purgeExpiredSupportMessages();
+  const convId = Number(req.params.id);
+  const conv = db.prepare('SELECT * FROM support_conversations WHERE id = ?').get(convId) as any;
+  if (!conv) return res.status(404).json({ error: 'Percakapan tidak ditemukan.' });
+
+  const messageText = String(req.body?.messageText || '').trim();
+  if (!messageText && !req.file) {
+    return res.status(400).json({ error: 'Isi balasan wajib diisi.' });
+  }
+
+  let attPath: string | null = null;
+  let attName: string | null = null;
+  let attMime: string | null = null;
+  let attSize: number | null = null;
+
+  if (req.file) {
+    const ext = (req.file.originalname.split('.').pop() || '').toLowerCase();
+    if (!['png', 'jpg', 'jpeg', 'webp', 'pdf'].includes(ext)) {
+      return res.status(400).json({ error: 'Lampiran hanya mendukung gambar atau PDF.' });
+    }
+    const dir = path.resolve(PRIVATE_VAULT_DIR, 'support-chat', String(convId));
+    fs.mkdirSync(dir, { recursive: true });
+    const safeFile = `${Date.now()}-${req.file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    const full = path.resolve(dir, safeFile);
+    if (!full.startsWith(dir + path.sep)) return res.status(400).json({ error: 'Path lampiran tidak valid.' });
+    fs.writeFileSync(full, req.file.buffer);
+    attPath = full;
+    attName = req.file.originalname;
+    attMime = req.file.mimetype;
+    attSize = req.file.size;
+  }
+
+  const staff = getStaffDisplay(req.auth!.userId)!;
+  const ins = db
+    .prepare(`
+      INSERT INTO support_messages (
+        conversation_id, sender_type, sender_user_id, sender_name, message_text,
+        attachment_path, attachment_filename, attachment_mime, attachment_size_bytes, is_read, expires_at
+      ) VALUES (?, 'admin', ?, ?, ?, ?, ?, ?, ?, 0, datetime('now', '+7 days'))
+    `)
+    .run(convId, staff.id, staff.full_name, messageText || '[Lampiran]', attPath, attName, attMime, attSize);
+
+  db.prepare("UPDATE support_conversations SET status = 'dibalas', assigned_staff_id = COALESCE(assigned_staff_id, ?), last_message_at = datetime('now') WHERE id = ?").run(
+    staff.id,
+    convId
+  );
+
+  res.status(201).json({ id: Number(ins.lastInsertRowid), ok: true });
+});
+
+adminRouter.patch('/support/conversations/:id', requirePermission('aspirations_manage'), (req: AuthenticatedRequest, res) => {
+  const convId = Number(req.params.id);
+  const conv = db.prepare('SELECT * FROM support_conversations WHERE id = ?').get(convId) as any;
+  if (!conv) return res.status(404).json({ error: 'Percakapan tidak ditemukan.' });
+
+  const { status, internalNote, assignedStaffId } = req.body || {};
+  const nextStatus = ['menunggu_balasan', 'dibalas', 'selesai', 'dialihkan'].includes(String(status)) ? String(status) : conv.status;
+
+  db.prepare('UPDATE support_conversations SET status = ?, internal_note = ?, assigned_staff_id = ? WHERE id = ?').run(
+    nextStatus,
+    internalNote !== undefined ? String(internalNote) : conv.internal_note,
+    assignedStaffId !== undefined ? (assignedStaffId ? Number(assignedStaffId) : null) : conv.assigned_staff_id,
+    convId
+  );
+  res.json({ ok: true });
+});
+
+adminRouter.get('/support/attachments/:msgId', requirePermission('aspirations_manage'), (req, res) => {
+  const row = db.prepare('SELECT * FROM support_messages WHERE id = ?').get(Number(req.params.msgId)) as any;
+  if (!row || !row.attachment_path || !fs.existsSync(row.attachment_path)) {
+    return res.status(404).json({ error: 'Lampiran tidak ditemukan atau sudah kedaluwarsa.' });
+  }
+  res.setHeader('Content-Type', row.attachment_mime || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `inline; filename="${String(row.attachment_filename || 'lampiran').replace(/"/g, '')}"`);
+  return res.sendFile(row.attachment_path);
 });

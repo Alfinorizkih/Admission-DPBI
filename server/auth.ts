@@ -13,6 +13,7 @@ export interface SessionPayload {
   userType: 'participant' | 'staff';
   roleKey?: AdminRoleKey;
   registrationId?: number;
+  tokenVersion?: number;
   exp: number;
 }
 
@@ -60,7 +61,8 @@ export function setSessionCookie(
   req: Request,
   res: Response,
   token: string,
-  userType: 'participant' | 'staff' = 'participant'
+  userType: 'participant' | 'staff' = 'participant',
+  ttlSeconds = 60 * 60 * 12
 ) {
   const cookieName = userType === 'staff' ? STAFF_COOKIE_NAME : PARTICIPANT_COOKIE_NAME;
   const isHttps = isRequestHttps(req);
@@ -68,7 +70,7 @@ export function setSessionCookie(
     `${cookieName}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
-    `Max-Age=${60 * 60 * 12}`,
+    `Max-Age=${ttlSeconds}`,
   ];
   if (isHttps) {
     parts.push('Secure', 'SameSite=None', 'Partitioned');
@@ -108,6 +110,17 @@ function parseCookies(cookieHeader: string | undefined): Record<string, string> 
   return out;
 }
 
+function validateTokenVersion(session: SessionPayload | null): SessionPayload | null {
+  if (!session) return null;
+  if (session.tokenVersion !== undefined) {
+    const row = db.prepare('SELECT token_version FROM users WHERE id = ?').get(session.userId) as { token_version: number } | undefined;
+    if (!row || Number(row.token_version) !== Number(session.tokenVersion)) {
+      return null;
+    }
+  }
+  return session;
+}
+
 export function extractAuthFromRequest(
   req: Request,
   expectedType?: 'participant' | 'staff'
@@ -115,24 +128,24 @@ export function extractAuthFromRequest(
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.slice(7).trim();
-    const verified = verifySessionToken(token);
+    const verified = validateTokenVersion(verifySessionToken(token));
     if (verified && (!expectedType || verified.userType === expectedType)) {
       return verified;
     }
   }
   const cookies = parseCookies(req.headers.cookie);
   if (expectedType === 'staff') {
-    return cookies[STAFF_COOKIE_NAME] ? verifySessionToken(cookies[STAFF_COOKIE_NAME]) : null;
+    return cookies[STAFF_COOKIE_NAME] ? validateTokenVersion(verifySessionToken(cookies[STAFF_COOKIE_NAME])) : null;
   }
   if (expectedType === 'participant') {
-    return cookies[PARTICIPANT_COOKIE_NAME] ? verifySessionToken(cookies[PARTICIPANT_COOKIE_NAME]) : null;
+    return cookies[PARTICIPANT_COOKIE_NAME] ? validateTokenVersion(verifySessionToken(cookies[PARTICIPANT_COOKIE_NAME])) : null;
   }
   if (cookies[PARTICIPANT_COOKIE_NAME]) {
-    const p = verifySessionToken(cookies[PARTICIPANT_COOKIE_NAME]);
+    const p = validateTokenVersion(verifySessionToken(cookies[PARTICIPANT_COOKIE_NAME]));
     if (p) return p;
   }
   if (cookies[STAFF_COOKIE_NAME]) {
-    return verifySessionToken(cookies[STAFF_COOKIE_NAME]);
+    return validateTokenVersion(verifySessionToken(cookies[STAFF_COOKIE_NAME]));
   }
   return null;
 }
@@ -160,10 +173,17 @@ export function csrfGuard(req: Request, res: Response, next: NextFunction) {
 
 export function requireParticipant(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   const session = extractAuthFromRequest(req, 'participant');
-  if (!session || session.userType !== 'participant' || !session.registrationId) {
+  if (!session || session.userType !== 'participant' || !session.userId) {
     return res.status(401).json({ error: 'Sesi peserta tidak ditemukan atau telah berakhir.' });
   }
-  req.auth = session;
+  let regId = session.registrationId;
+  if (!regId) {
+    const regRow = db
+      .prepare('SELECT id FROM registrations WHERE user_id = ? ORDER BY id DESC LIMIT 1')
+      .get(session.userId) as { id: number } | undefined;
+    regId = regRow?.id;
+  }
+  req.auth = { ...session, registrationId: regId };
   return next();
 }
 

@@ -1,10 +1,19 @@
 import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
 import multer from 'multer';
-import { db, hashPasswordSync, verifyPasswordSync } from '../db';
-import { type AuthenticatedRequest, requireParticipant, writeAuditLog } from '../auth';
+import { PRIVATE_VAULT_DIR, db, hashPasswordSync, purgeExpiredSupportMessages, verifyPasswordSync } from '../db';
+import { type AuthenticatedRequest, requireParticipant, setSessionCookie, signSessionToken, writeAuditLog } from '../auth';
 import { fetchPrivateDocumentStream, storePrivateDocument } from '../satuAdapter';
-import { calculateAccumulatedResult, deriveStageStatuses, sanitizePublicResultBreakdown } from '../../src/lib/selectionEngine';
+import {
+  calculateAccumulatedResult,
+  deriveSixPhaseTimeline,
+  deriveStageStatuses,
+  sanitizePublicResultBreakdown,
+  validatePasswordStrength,
+} from '../../src/lib/selectionEngine';
 import { triggerParticipantNotification } from '../notifications';
+import { buildParticipantCardPdf } from '../pdfGenerator';
 import type { ResultVisibilityPolicy } from '../../src/types';
 
 export const participantRouter = express.Router();
@@ -14,9 +23,15 @@ const upload = multer({
   limits: { fileSize: 55 * 1024 * 1024 },
 });
 
+const chatUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 6 * 1024 * 1024 },
+});
+
 participantRouter.use(requireParticipant);
 
-function getParticipantContext(registrationId: number) {
+function getParticipantContext(registrationId?: number) {
+  if (!registrationId) return null;
   const reg = db.prepare('SELECT * FROM registrations WHERE id = ?').get(registrationId) as any;
   if (!reg) return null;
   const prog = db.prepare('SELECT * FROM programs WHERE id = ?').get(reg.program_id) as any;
@@ -24,8 +39,82 @@ function getParticipantContext(registrationId: number) {
 }
 
 participantRouter.get('/me', (req: AuthenticatedRequest, res) => {
-  const ctx = getParticipantContext(req.auth!.registrationId!);
-  if (!ctx) return res.status(404).json({ error: 'Data pendaftaran tidak ditemukan.' });
+  purgeExpiredSupportMessages();
+  const userRow = db
+    .prepare('SELECT id, email, full_name, email_verified_at, token_version, notification_prefs_json, created_at FROM users WHERE id = ?')
+    .get(req.auth!.userId) as any;
+  if (!userRow) return res.status(401).json({ error: 'Akun peserta tidak ditemukan.' });
+
+  const notificationPrefs = JSON.parse(userRow.notification_prefs_json || '{"email":true,"inApp":true,"announcements":true}');
+  const notifications = db
+    .prepare("SELECT id, title, message, template_key, is_read, created_at FROM notifications WHERE user_id = ? AND channel = 'in_app' ORDER BY created_at DESC LIMIT 40")
+    .all(userRow.id) as any[];
+  const unreadNotificationsCount = notifications.filter((n) => !n.is_read).length;
+
+  const supportUnreadRow = db
+    .prepare(`
+      SELECT COUNT(*) as cnt
+      FROM support_messages sm
+      JOIN support_conversations sc ON sc.id = sm.conversation_id
+      WHERE sc.user_id = ? AND sm.sender_type = 'admin' AND sm.is_read = 0
+    `)
+    .get(userRow.id) as { cnt: number };
+
+  const ctx = getParticipantContext(req.auth!.registrationId);
+  if (!ctx) {
+    const activeProg = db.prepare("SELECT id, slug, name, batch_name, theme, status, schedules_json, registration_close_at FROM programs WHERE status = 'dibuka' ORDER BY id DESC LIMIT 1").get() as any;
+    return res.json({
+      user: {
+        id: userRow.id,
+        fullName: userRow.full_name,
+        email: userRow.email,
+        emailVerifiedAt: userRow.email_verified_at,
+        createdAt: userRow.created_at,
+      },
+      participant: null,
+      program: activeProg
+        ? {
+            id: activeProg.id,
+            slug: activeProg.slug,
+            name: activeProg.name,
+            batchName: activeProg.batch_name,
+            theme: activeProg.theme,
+            status: activeProg.status,
+            schedulesSummary: JSON.parse(activeProg.schedules_json || '[]'),
+          }
+        : null,
+      answers: {},
+      docRequirements: [],
+      uploadedDocs: [],
+      documentVersions: [],
+      stages: [],
+      progressTracker: [],
+      sixPhaseTimeline: deriveSixPhaseTimeline({
+        createdAt: userRow.created_at,
+        submittedAt: null,
+        docsSubmittedAt: null,
+        adminStatus: 'draft',
+        accountActive: false,
+        cbtStatus: 'belum_dijadwalkan',
+        videoStatus: 'belum_mengirim',
+        finalDecision: 'belum_ditetapkan',
+        announcementPublished: false,
+      }),
+      cbt: null,
+      videoSubmission: null,
+      whatsappGroups: [],
+      announcements: [],
+      notifications,
+      unreadNotificationsCount,
+      supportUnreadCount: supportUnreadRow?.cnt || 0,
+      notificationPrefs,
+      history: [],
+      aspirations: [],
+      changeRequests: [],
+      publishedResult: null,
+    });
+  }
+
   const { reg, prog } = ctx;
 
   const answersRows = db
@@ -33,6 +122,12 @@ participantRouter.get('/me', (req: AuthenticatedRequest, res) => {
     .all(reg.id) as Array<{ field_key: string; answer_value: string }>;
   const answers: Record<string, string> = {};
   for (const r of answersRows) answers[r.field_key] = r.answer_value;
+
+  const achDetails = JSON.parse(reg.achievement_details_json || '{}');
+  const hasAchievementClaim =
+    achDetails?.hasAchievement === 'Ya' ||
+    Boolean(String(reg.achievements || '').trim()) ||
+    answers.hasAchievement === 'Ya';
 
   const docReqs = (
     db.prepare('SELECT * FROM document_requirements WHERE program_id = ? ORDER BY sort_order ASC, id ASC').all(prog.id) as any[]
@@ -43,7 +138,10 @@ participantRouter.get('/me', (req: AuthenticatedRequest, res) => {
     name: d.name,
     description: d.description,
     instructions: d.instructions,
-    isRequired: Boolean(d.is_required) || (d.doc_key === 'surat_izin_wali' && Boolean(reg.guardian_consent_required)),
+    isRequired:
+      Boolean(d.is_required) ||
+      (d.doc_key === 'surat_izin_wali' && Boolean(reg.guardian_consent_required)) ||
+      (d.doc_key === 'sertifikat_pendukung' && hasAchievementClaim),
     allowedFormats: JSON.parse(d.allowed_formats_json || '[]') as string[],
     maxSizeMb: d.max_size_mb,
     templateUrl: d.template_url,
@@ -55,6 +153,23 @@ participantRouter.get('/me', (req: AuthenticatedRequest, res) => {
   const uploadedDocs = db
     .prepare('SELECT id, requirement_id, original_filename, mime_type, file_size_bytes, verification_status, revision_note, uploaded_at, verified_at FROM participant_documents WHERE registration_id = ?')
     .all(reg.id) as any[];
+
+  const documentVersions = (
+    db
+      .prepare('SELECT id, registration_id, requirement_id, version_number, original_filename, mime_type, file_size_bytes, verification_status, revision_note, uploaded_at FROM document_versions WHERE registration_id = ? ORDER BY version_number DESC, id DESC')
+      .all(reg.id) as any[]
+  ).map((v) => ({
+    id: v.id,
+    registrationId: v.registration_id,
+    requirementId: v.requirement_id,
+    versionNumber: v.version_number,
+    originalFilename: v.original_filename,
+    mimeType: v.mime_type,
+    fileSizeBytes: v.file_size_bytes,
+    verificationStatus: v.verification_status,
+    revisionNote: v.revision_note,
+    uploadedAt: v.uploaded_at,
+  }));
 
   const cbtRecord = db.prepare('SELECT * FROM cbt_records WHERE registration_id = ?').get(reg.id) as any;
   const videoSub = db.prepare('SELECT * FROM video_submissions WHERE registration_id = ?').get(reg.id) as any;
@@ -87,6 +202,19 @@ participantRouter.get('/me', (req: AuthenticatedRequest, res) => {
     announcementPublished: Boolean(prog.announcement_published),
   });
 
+  const sixPhaseTimeline = deriveSixPhaseTimeline({
+    createdAt: reg.created_at,
+    submittedAt: reg.submitted_at,
+    docsSubmittedAt: reg.docs_submitted_at || null,
+    adminStatus: reg.admin_status,
+    accountActive: Boolean(reg.account_active),
+    cbtStatus: cbtRecord?.participation_status || 'belum_dijadwalkan',
+    videoStatus: videoSub?.submission_status || 'belum_mengirim',
+    finalDecision: finalRow?.final_decision || 'belum_ditetapkan',
+    announcementPublished: Boolean(prog.announcement_published),
+    updatedAt: reg.updated_at,
+  });
+
   const isEligibleActive = reg.admin_status === 'lolos' && Boolean(reg.account_active);
 
   const whatsappGroups = isEligibleActive
@@ -102,10 +230,6 @@ participantRouter.get('/me', (req: AuthenticatedRequest, res) => {
         : "SELECT id, title, category, summary, content, audience, published_at FROM announcements WHERE is_published = 1 AND (program_id IS NULL OR program_id = ?) AND audience = 'publik' ORDER BY published_at DESC"
     )
     .all(prog.id);
-
-  const notifications = db
-    .prepare("SELECT id, title, message, template_key, is_read, created_at FROM notifications WHERE user_id = ? AND channel = 'in_app' ORDER BY created_at DESC LIMIT 40")
-    .all(reg.user_id);
 
   const history = db
     .prepare("SELECT action, actor_name, actor_role, created_at FROM audit_logs WHERE entity_type = 'registration' AND entity_id = ? ORDER BY id DESC LIMIT 30")
@@ -132,7 +256,32 @@ participantRouter.get('/me', (req: AuthenticatedRequest, res) => {
     .prepare('SELECT id, category, subject, message, status, admin_reply, replied_at, created_at FROM aspirations WHERE registration_id = ? ORDER BY id DESC')
     .all(reg.id);
 
+  const changeRequests = (
+    db
+      .prepare('SELECT * FROM change_requests WHERE registration_id = ? ORDER BY id DESC')
+      .all(reg.id) as any[]
+  ).map((c) => ({
+    id: c.id,
+    registrationId: c.registration_id,
+    fieldKey: c.field_key,
+    currentValue: c.current_value,
+    requestedValue: c.requested_value,
+    reason: c.reason,
+    status: c.status,
+    adminNote: c.admin_note,
+    reviewedBy: c.reviewed_by,
+    reviewedAt: c.reviewed_at,
+    createdAt: c.created_at,
+  }));
+
   return res.json({
+    user: {
+      id: userRow.id,
+      fullName: userRow.full_name,
+      email: userRow.email,
+      emailVerifiedAt: userRow.email_verified_at,
+      createdAt: userRow.created_at,
+    },
     participant: {
       id: reg.id,
       userId: reg.user_id,
@@ -159,6 +308,13 @@ participantRouter.get('/me', (req: AuthenticatedRequest, res) => {
       talents: reg.talents || '',
       contributionPlan: reg.contribution_plan || '',
       motivation: reg.motivation,
+      nisn: reg.nisn || '',
+      featuredPrograms: JSON.parse(reg.featured_programs_json || '[]'),
+      dpbiKnowledge: reg.dpbi_knowledge || '',
+      orgDetails: JSON.parse(reg.org_details_json || '{}'),
+      achievementDetails: achDetails,
+      availabilityStatus: reg.availability_status || 'Siap dan Sanggup',
+      docsSubmittedAt: reg.docs_submitted_at || null,
       guardianConsentRequired: Boolean(reg.guardian_consent_required),
       guardianName: reg.guardian_name,
       guardianPhone: reg.guardian_phone,
@@ -185,8 +341,10 @@ participantRouter.get('/me', (req: AuthenticatedRequest, res) => {
     answers,
     docRequirements: docReqs,
     uploadedDocs,
+    documentVersions,
     stages,
     progressTracker,
+    sixPhaseTimeline,
     cbt: isEligibleActive
       ? {
           participationStatus: cbtRecord?.participation_status || 'belum_dijadwalkan',
@@ -210,10 +368,68 @@ participantRouter.get('/me', (req: AuthenticatedRequest, res) => {
     whatsappGroups,
     announcements,
     notifications,
+    unreadNotificationsCount,
+    supportUnreadCount: supportUnreadRow?.cnt || 0,
+    notificationPrefs,
     history,
     aspirations,
+    changeRequests,
     publishedResult,
   });
+});
+
+// Digital Participant Card PDF download (omits NIK, DOB, full address)
+participantRouter.get('/card-pdf', async (req: AuthenticatedRequest, res) => {
+  const ctx = getParticipantContext(req.auth!.registrationId);
+  if (!ctx) return res.status(404).json({ error: 'Kartu peserta hanya tersedia setelah mengisi formulir pendaftaran.' });
+  const { reg, prog } = ctx;
+
+  let photoBuffer: Buffer | null = null;
+  const photoRow = db
+    .prepare(`
+      SELECT d.*
+      FROM participant_documents d
+      JOIN document_requirements dr ON dr.id = d.requirement_id
+      WHERE d.registration_id = ? AND dr.doc_key = 'foto_diri'
+      LIMIT 1
+    `)
+    .get(reg.id) as any;
+
+  if (photoRow && ['image/jpeg', 'image/png', 'image/jpg'].includes(String(photoRow.mime_type).toLowerCase())) {
+    try {
+      const f = await fetchPrivateDocumentStream({
+        provider: photoRow.storage_provider,
+        objectId: photoRow.storage_object_id,
+        storagePath: photoRow.storage_path,
+      });
+      photoBuffer = f.buffer;
+    } catch {
+      photoBuffer = null;
+    }
+  }
+
+  const statusMap: Record<string, string> = {
+    draft: 'Draf / Lengkapi Berkas',
+    menunggu_verifikasi: 'Menunggu Verifikasi',
+    perlu_perbaikan: 'Perlu Perbaikan',
+    lolos: 'Terverifikasi / Aktif',
+    tidak_lolos: 'Tidak Memenuhi Syarat',
+  };
+
+  const pdfBuffer = await buildParticipantCardPdf({
+    fullName: reg.full_name,
+    registrationNumber: reg.registration_number,
+    batchName: prog.batch_name,
+    programName: prog.name,
+    province: reg.province,
+    schoolOrInstitution: reg.school_or_institution,
+    statusLabel: statusMap[reg.admin_status] || reg.admin_status,
+    photoBuffer,
+  });
+
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="Kartu-Peserta-${reg.registration_number}.pdf"`);
+  return res.send(pdfBuffer);
 });
 
 participantRouter.put('/profile', (req: AuthenticatedRequest, res) => {
@@ -295,25 +511,37 @@ participantRouter.put('/profile', (req: AuthenticatedRequest, res) => {
 
 participantRouter.post('/change-password', (req: AuthenticatedRequest, res) => {
   const { currentPassword, newPassword } = req.body || {};
-  const user = db.prepare('SELECT id, password_hash, full_name FROM users WHERE id = ?').get(req.auth!.userId) as any;
+  const user = db.prepare('SELECT id, email, password_hash, full_name, token_version FROM users WHERE id = ?').get(req.auth!.userId) as any;
   if (!user || !verifyPasswordSync(String(currentPassword || ''), user.password_hash)) {
     return res.status(400).json({ error: 'Kata sandi saat ini tidak sesuai.' });
   }
   const nextPass = String(newPassword || '').trim();
-  if (nextPass.length < 8) {
-    return res.status(400).json({ error: 'Kata sandi baru minimal 8 karakter.' });
+  const strength = validatePasswordStrength(nextPass, { email: user.email, fullName: user.full_name });
+  if (!strength.valid) {
+    return res.status(400).json({ error: strength.errors[0] });
   }
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPasswordSync(nextPass), user.id);
+  const nextVersion = Number(user.token_version || 1) + 1;
+  db.prepare('UPDATE users SET password_hash = ?, token_version = ? WHERE id = ?').run(hashPasswordSync(nextPass), nextVersion, user.id);
+
+  // Issue fresh token for current session while invalidating older tokens on other devices
+  const token = signSessionToken({
+    userId: user.id,
+    userType: 'participant',
+    registrationId: req.auth!.registrationId,
+    tokenVersion: nextVersion,
+  });
+  setSessionCookie(req, res, token, 'participant');
+
   writeAuditLog({
     actorId: user.id,
     actorName: user.full_name,
     actorRole: 'participant',
     action: 'PARTICIPANT_PASSWORD_CHANGED',
     entityType: 'registration',
-    entityId: req.auth!.registrationId!,
+    entityId: req.auth!.registrationId || user.id,
     req,
   });
-  return res.json({ ok: true });
+  return res.json({ ok: true, token });
 });
 
 participantRouter.post('/aspirations', (req: AuthenticatedRequest, res) => {
@@ -338,7 +566,7 @@ participantRouter.post('/aspirations', (req: AuthenticatedRequest, res) => {
 });
 
 participantRouter.post('/documents/:reqId', upload.single('file'), async (req: AuthenticatedRequest, res) => {
-  const ctx = getParticipantContext(req.auth!.registrationId!);
+  const ctx = getParticipantContext(req.auth!.registrationId);
   if (!ctx) return res.status(404).json({ error: 'Data pendaftaran tidak ditemukan.' });
   const { reg } = ctx;
 
@@ -360,6 +588,9 @@ participantRouter.post('/documents/:reqId', upload.single('file'), async (req: A
     }
     if (existing && existing.verification_status === 'approved') {
       return res.status(403).json({ error: 'Dokumen yang sudah disetujui tidak dapat diubah.' });
+    }
+    if (existing && existing.verification_status === 'uploaded') {
+      return res.status(403).json({ error: 'Dokumen ini tidak ditandai perlu revisi dan tetap terkunci.' });
     }
     if (!docReq.allow_revision) {
       return res.status(403).json({ error: 'Jenis dokumen ini tidak mengizinkan revisi.' });
@@ -395,6 +626,11 @@ participantRouter.post('/documents/:reqId', upload.single('file'), async (req: A
       mimeType: req.file.mimetype,
     });
 
+    const maxVerRow = db
+      .prepare('SELECT COALESCE(MAX(version_number), 0) as maxv FROM document_versions WHERE registration_id = ? AND requirement_id = ?')
+      .get(reg.id, reqId) as { maxv: number };
+    const nextVersion = Number(maxVerRow?.maxv || 0) + 1;
+
     db.prepare(`
       INSERT INTO participant_documents (
         registration_id, requirement_id, storage_provider, storage_object_id, storage_path,
@@ -421,6 +657,23 @@ participantRouter.post('/documents/:reqId', upload.single('file'), async (req: A
       req.file.size
     );
 
+    db.prepare(`
+      INSERT INTO document_versions (
+        registration_id, requirement_id, version_number, storage_provider, storage_object_id,
+        storage_path, original_filename, mime_type, file_size_bytes, verification_status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploaded')
+    `).run(
+      reg.id,
+      reqId,
+      nextVersion,
+      stored.provider,
+      stored.objectId,
+      stored.storagePath,
+      req.file.originalname,
+      req.file.mimetype,
+      req.file.size
+    );
+
     writeAuditLog({
       actorId: req.auth!.userId,
       actorName: reg.full_name,
@@ -428,13 +681,14 @@ participantRouter.post('/documents/:reqId', upload.single('file'), async (req: A
       action: 'DOCUMENT_UPLOADED',
       entityType: 'registration',
       entityId: reg.id,
-      after: { requirement: docReq.name, filename: req.file.originalname, provider: stored.provider },
+      after: { requirement: docReq.name, filename: req.file.originalname, version: nextVersion, provider: stored.provider },
       req,
     });
 
     return res.status(201).json({
       ok: true,
       filename: req.file.originalname,
+      versionNumber: nextVersion,
       provider: stored.provider,
     });
   } catch (err) {
@@ -442,6 +696,13 @@ participantRouter.post('/documents/:reqId', upload.single('file'), async (req: A
       error: err instanceof Error ? err.message : 'Gagal menyimpan berkas ke storage privat.',
     });
   }
+});
+
+participantRouter.get('/documents/:reqId/versions', (req: AuthenticatedRequest, res) => {
+  const versions = db
+    .prepare('SELECT id, version_number, original_filename, mime_type, file_size_bytes, verification_status, revision_note, uploaded_at FROM document_versions WHERE registration_id = ? AND requirement_id = ? ORDER BY version_number DESC')
+    .all(req.auth!.registrationId || 0, Number(req.params.reqId));
+  res.json({ versions });
 });
 
 participantRouter.delete('/documents/:docId', (req: AuthenticatedRequest, res) => {
@@ -500,14 +761,18 @@ participantRouter.get('/documents/:docId/view', async (req: AuthenticatedRequest
   }
 });
 
-participantRouter.post('/submit-application', async (req: AuthenticatedRequest, res) => {
-  const ctx = getParticipantContext(req.auth!.registrationId!);
+async function handleSubmitDocumentsForVerification(req: AuthenticatedRequest, res: express.Response) {
+  const ctx = getParticipantContext(req.auth!.registrationId);
   if (!ctx) return res.status(404).json({ error: 'Data pendaftaran tidak ditemukan.' });
   const { reg, prog } = ctx;
 
   if (reg.is_locked && reg.admin_status !== 'perlu_perbaikan') {
     return res.status(400).json({ error: 'Pengajuan Anda sudah dikirim dan dikunci untuk pemeriksaan.' });
   }
+
+  const achDetails = JSON.parse(reg.achievement_details_json || '{}');
+  const hasAchievementClaim =
+    achDetails?.hasAchievement === 'Ya' || Boolean(String(reg.achievements || '').trim());
 
   const reqs = db
     .prepare('SELECT * FROM document_requirements WHERE program_id = ?')
@@ -519,7 +784,10 @@ participantRouter.post('/submit-application', async (req: AuthenticatedRequest, 
 
   const missing: string[] = [];
   for (const r of reqs) {
-    const effectivelyRequired = Boolean(r.is_required) || (r.doc_key === 'surat_izin_wali' && Boolean(reg.guardian_consent_required));
+    const effectivelyRequired =
+      Boolean(r.is_required) ||
+      (r.doc_key === 'surat_izin_wali' && Boolean(reg.guardian_consent_required)) ||
+      (r.doc_key === 'sertifikat_pendukung' && hasAchievementClaim);
     if (effectivelyRequired) {
       const doc = uploadedMap.get(r.id);
       if (!doc || doc.verification_status === 'needs_revision' || doc.verification_status === 'rejected') {
@@ -539,7 +807,8 @@ participantRouter.post('/submit-application', async (req: AuthenticatedRequest, 
     UPDATE registrations
     SET is_locked = 1,
         admin_status = 'menunggu_verifikasi',
-        submitted_at = datetime('now'),
+        docs_submitted_at = COALESCE(docs_submitted_at, datetime('now')),
+        submitted_at = COALESCE(submitted_at, datetime('now')),
         updated_at = datetime('now')
     WHERE id = ?
   `).run(reg.id);
@@ -568,7 +837,10 @@ participantRouter.post('/submit-application', async (req: AuthenticatedRequest, 
     adminStatus: 'menunggu_verifikasi',
     registrationNumber: reg.registration_number,
   });
-});
+}
+
+participantRouter.post('/submit-application', handleSubmitDocumentsForVerification);
+participantRouter.post('/submit-documents', handleSubmitDocumentsForVerification);
 
 // Stage 3: Video Profil + Instagram Collab submission (ONLY unlocked after Admin Approved & Active!)
 participantRouter.post(
@@ -698,4 +970,208 @@ participantRouter.post('/notifications/:id/read', (req: AuthenticatedRequest, re
     req.auth!.userId
   );
   res.json({ ok: true });
+});
+
+participantRouter.post('/notifications/read-all', (req: AuthenticatedRequest, res) => {
+  db.prepare('UPDATE notifications SET is_read = 1 WHERE user_id = ?').run(req.auth!.userId);
+  res.json({ ok: true });
+});
+
+participantRouter.put('/notifications/preferences', (req: AuthenticatedRequest, res) => {
+  const { email, inApp, announcements } = req.body || {};
+  const prefs = {
+    email: email !== false,
+    inApp: inApp !== false,
+    announcements: announcements !== false,
+  };
+  db.prepare('UPDATE users SET notification_prefs_json = ? WHERE id = ?').run(JSON.stringify(prefs), req.auth!.userId);
+  res.json({ ok: true, preferences: prefs });
+});
+
+// Change Requests (Permohonan Koreksi Data after submission/locking)
+participantRouter.post('/change-requests', (req: AuthenticatedRequest, res) => {
+  const ctx = getParticipantContext(req.auth!.registrationId);
+  if (!ctx) return res.status(404).json({ error: 'Data pendaftaran belum tersedia.' });
+  const { fieldKey, requestedValue, reason } = req.body || {};
+  const fKey = String(fieldKey || '').trim();
+  const reqVal = String(requestedValue || '').trim();
+  const why = String(reason || '').trim();
+  if (!fKey || !reqVal || !why) {
+    return res.status(400).json({ error: 'Pilih kolom data, nilai perbaikan yang diajukan, dan alasan permohonan.' });
+  }
+  const currentMap: Record<string, string> = {
+    fullName: ctx.reg.full_name,
+    birthPlace: ctx.reg.birth_place,
+    birthDate: ctx.reg.birth_date,
+    nisn: ctx.reg.nisn || '',
+    schoolOrInstitution: ctx.reg.school_or_institution,
+    province: ctx.reg.province,
+    city: ctx.reg.city,
+    whatsapp: ctx.reg.whatsapp,
+  };
+  const ins = db
+    .prepare('INSERT INTO change_requests (registration_id, field_key, current_value, requested_value, reason, status) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(ctx.reg.id, fKey, currentMap[fKey] ?? '', reqVal, why, 'menunggu');
+
+  writeAuditLog({
+    actorId: req.auth!.userId,
+    actorName: ctx.reg.full_name,
+    actorRole: 'participant',
+    action: 'CHANGE_REQUEST_CREATED',
+    entityType: 'registration',
+    entityId: ctx.reg.id,
+    after: { fieldKey: fKey, requestedValue: reqVal },
+    req,
+  });
+
+  res.status(201).json({ id: Number(ins.lastInsertRowid), ok: true });
+});
+
+// Live Chat Support Help Center (7-day auto-purge retention)
+participantRouter.get('/support/conversations', (req: AuthenticatedRequest, res) => {
+  purgeExpiredSupportMessages();
+  const rows = db
+    .prepare(`
+      SELECT sc.*,
+        (SELECT COUNT(*) FROM support_messages sm WHERE sm.conversation_id = sc.id AND sm.sender_type = 'admin' AND sm.is_read = 0) as unread_count
+      FROM support_conversations sc
+      WHERE sc.user_id = ?
+      ORDER BY sc.last_message_at DESC, sc.id DESC
+    `)
+    .all(req.auth!.userId) as any[];
+
+  res.json({
+    conversations: rows.map((r) => ({
+      id: r.id,
+      userId: r.user_id,
+      registrationId: r.registration_id,
+      category: r.category,
+      subject: r.subject,
+      status: r.status,
+      assignedStaffId: r.assigned_staff_id,
+      lastMessageAt: r.last_message_at,
+      createdAt: r.created_at,
+      unreadCount: r.unread_count || 0,
+    })),
+  });
+});
+
+participantRouter.post('/support/conversations', (req: AuthenticatedRequest, res) => {
+  purgeExpiredSupportMessages();
+  const { category, subject, message } = req.body || {};
+  const subClean = String(subject || '').trim();
+  const msgClean = String(message || '').trim();
+  if (!subClean || !msgClean) {
+    return res.status(400).json({ error: 'Topik pertanyaan dan pesan pertama wajib diisi.' });
+  }
+  const user = db.prepare('SELECT full_name FROM users WHERE id = ?').get(req.auth!.userId) as { full_name: string };
+
+  const tx = db.transaction(() => {
+    const convRes = db
+      .prepare('INSERT INTO support_conversations (user_id, registration_id, category, subject, status, last_message_at) VALUES (?, ?, ?, ?, ?, datetime(\'now\'))')
+      .run(req.auth!.userId, req.auth!.registrationId || null, String(category || 'Lainnya'), subClean, 'menunggu_balasan');
+    const convId = Number(convRes.lastInsertRowid);
+    db.prepare(`
+      INSERT INTO support_messages (conversation_id, sender_type, sender_user_id, sender_name, message_text, is_read, expires_at)
+      VALUES (?, 'participant', ?, ?, ?, 0, datetime('now', '+7 days'))
+    `).run(convId, req.auth!.userId, user?.full_name || 'Peserta', msgClean);
+    return convId;
+  });
+
+  const conversationId = tx();
+  res.status(201).json({ id: conversationId, ok: true });
+});
+
+participantRouter.get('/support/conversations/:id/messages', (req: AuthenticatedRequest, res) => {
+  purgeExpiredSupportMessages();
+  const convId = Number(req.params.id);
+  const conv = db.prepare('SELECT * FROM support_conversations WHERE id = ? AND user_id = ?').get(convId, req.auth!.userId) as any;
+  if (!conv) return res.status(404).json({ error: 'Percakapan bantuan tidak ditemukan.' });
+
+  db.prepare("UPDATE support_messages SET is_read = 1, read_at = COALESCE(read_at, datetime('now')) WHERE conversation_id = ? AND sender_type = 'admin' AND is_read = 0").run(convId);
+
+  const msgs = (
+    db.prepare('SELECT * FROM support_messages WHERE conversation_id = ? ORDER BY id ASC').all(convId) as any[]
+  ).map((m) => ({
+    id: m.id,
+    conversationId: m.conversation_id,
+    senderType: m.sender_type,
+    senderUserId: m.sender_user_id,
+    senderName: m.sender_name,
+    messageText: m.message_text,
+    attachmentFilename: m.attachment_filename,
+    attachmentMime: m.attachment_mime,
+    attachmentSizeBytes: m.attachment_size_bytes,
+    isRead: Boolean(m.is_read),
+    readAt: m.read_at,
+    createdAt: m.created_at,
+    expiresAt: m.expires_at,
+  }));
+
+  res.json({ conversation: conv, messages: msgs });
+});
+
+participantRouter.post('/support/conversations/:id/messages', chatUpload.single('file'), (req: AuthenticatedRequest, res) => {
+  purgeExpiredSupportMessages();
+  const convId = Number(req.params.id);
+  const conv = db.prepare('SELECT * FROM support_conversations WHERE id = ? AND user_id = ?').get(convId, req.auth!.userId) as any;
+  if (!conv) return res.status(404).json({ error: 'Percakapan bantuan tidak ditemukan.' });
+
+  const messageText = String(req.body?.messageText || '').trim();
+  if (!messageText && !req.file) {
+    return res.status(400).json({ error: 'Tulis pesan atau lampirkan tangkapan layar/PDF.' });
+  }
+
+  let attPath: string | null = null;
+  let attName: string | null = null;
+  let attMime: string | null = null;
+  let attSize: number | null = null;
+
+  if (req.file) {
+    const ext = (req.file.originalname.split('.').pop() || '').toLowerCase();
+    if (!['png', 'jpg', 'jpeg', 'webp', 'pdf'].includes(ext)) {
+      return res.status(400).json({ error: 'Lampiran chat hanya mendukung gambar (PNG/JPG/WEBP) atau PDF.' });
+    }
+    const dir = path.resolve(PRIVATE_VAULT_DIR, 'support-chat', String(convId));
+    fs.mkdirSync(dir, { recursive: true });
+    const safeFile = `${Date.now()}-${req.file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    const full = path.resolve(dir, safeFile);
+    if (!full.startsWith(dir + path.sep)) return res.status(400).json({ error: 'Path lampiran tidak valid.' });
+    fs.writeFileSync(full, req.file.buffer);
+    attPath = full;
+    attName = req.file.originalname;
+    attMime = req.file.mimetype;
+    attSize = req.file.size;
+  }
+
+  const user = db.prepare('SELECT full_name FROM users WHERE id = ?').get(req.auth!.userId) as { full_name: string };
+  const ins = db
+    .prepare(`
+      INSERT INTO support_messages (
+        conversation_id, sender_type, sender_user_id, sender_name, message_text,
+        attachment_path, attachment_filename, attachment_mime, attachment_size_bytes, is_read, expires_at
+      ) VALUES (?, 'participant', ?, ?, ?, ?, ?, ?, ?, 0, datetime('now', '+7 days'))
+    `)
+    .run(convId, req.auth!.userId, user?.full_name || 'Peserta', messageText || '[Lampiran]', attPath, attName, attMime, attSize);
+
+  db.prepare("UPDATE support_conversations SET status = 'menunggu_balasan', last_message_at = datetime('now') WHERE id = ?").run(convId);
+
+  res.status(201).json({ id: Number(ins.lastInsertRowid), ok: true });
+});
+
+participantRouter.get('/support/attachments/:msgId', (req: AuthenticatedRequest, res) => {
+  const row = db
+    .prepare(`
+      SELECT sm.*, sc.user_id
+      FROM support_messages sm
+      JOIN support_conversations sc ON sc.id = sm.conversation_id
+      WHERE sm.id = ? AND sc.user_id = ?
+    `)
+    .get(Number(req.params.msgId), req.auth!.userId) as any;
+  if (!row || !row.attachment_path || !fs.existsSync(row.attachment_path)) {
+    return res.status(404).json({ error: 'Lampiran tidak ditemukan atau sudah kedaluwarsa.' });
+  }
+  res.setHeader('Content-Type', row.attachment_mime || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `inline; filename="${String(row.attachment_filename || 'lampiran').replace(/"/g, '')}"`);
+  return res.sendFile(row.attachment_path);
 });

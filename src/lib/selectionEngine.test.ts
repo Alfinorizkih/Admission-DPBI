@@ -169,3 +169,45 @@ test('RBAC permissions isolate verifier, CBT team, video judge, content admin, a
   assert.equal(hasRolePermission('viewer', 'programs_manage'), false);
 });
 
+import {
+  deriveSixPhaseTimeline,
+  validateNisn,
+  validatePasswordStrength,
+} from './selectionEngine';
+
+test('strong password policy enforces 12 chars, mixed case, digit, and blocks email/common passwords', () => {
+  assert.equal(validatePasswordStrength('Short1A').valid, false);
+  assert.equal(validatePasswordStrength('password1234').valid, false);
+  assert.equal(
+    validatePasswordStrength('RatihPrameswari12', { email: 'ratih.prameswari@dpbi.test', fullName: 'Ratih Prameswari' }).valid,
+    false
+  );
+  const ok = validatePasswordStrength('BudayaNusantara2027!', { email: 'ratih@dpbi.test', fullName: 'Ratih' });
+  assert.equal(ok.valid, true);
+  assert.equal(ok.score >= 3, true);
+});
+
+test('NISN validates strictly as 10 digits', () => {
+  assert.equal(validateNisn('0081234567').valid, true);
+  assert.equal(validateNisn('12345').valid, false);
+  assert.equal(validateNisn('00812345AB').valid, false);
+});
+
+test('6-phase participant timeline accurately reflects form, docs revision, and verified states', () => {
+  const rev = deriveSixPhaseTimeline({
+    createdAt: '2026-12-30',
+    submittedAt: '2026-12-30',
+    docsSubmittedAt: '2026-12-30',
+    adminStatus: 'perlu_perbaikan',
+    accountActive: false,
+    cbtStatus: 'belum_dijadwalkan',
+    videoStatus: 'belum_mengirim',
+    finalDecision: 'belum_ditetapkan',
+    announcementPublished: false,
+  });
+  assert.equal(rev[1].status, 'selesai');
+  assert.equal(rev[2].status, 'revisi');
+  assert.equal(rev[3].status, 'revisi');
+});
+
+

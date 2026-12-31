@@ -487,10 +487,139 @@ export function initDatabase() {
       guardian_consent_accepted INTEGER NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS email_verifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      email TEXT NOT NULL,
+      otp_hash TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      verified_at TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS document_versions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      registration_id INTEGER NOT NULL REFERENCES registrations(id) ON DELETE CASCADE,
+      requirement_id INTEGER NOT NULL REFERENCES document_requirements(id) ON DELETE CASCADE,
+      version_number INTEGER NOT NULL DEFAULT 1,
+      storage_provider TEXT NOT NULL DEFAULT 'private_vault',
+      storage_object_id TEXT NOT NULL,
+      storage_path TEXT NOT NULL,
+      original_filename TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      file_size_bytes INTEGER NOT NULL,
+      verification_status TEXT NOT NULL DEFAULT 'uploaded',
+      revision_note TEXT DEFAULT NULL,
+      uploaded_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS support_conversations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      registration_id INTEGER DEFAULT NULL REFERENCES registrations(id) ON DELETE SET NULL,
+      category TEXT NOT NULL DEFAULT 'Lainnya',
+      subject TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'menunggu_balasan',
+      assigned_staff_id INTEGER DEFAULT NULL REFERENCES users(id) ON DELETE SET NULL,
+      internal_note TEXT DEFAULT NULL,
+      last_message_at TEXT NOT NULL DEFAULT (datetime('now')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS support_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      conversation_id INTEGER NOT NULL REFERENCES support_conversations(id) ON DELETE CASCADE,
+      sender_type TEXT NOT NULL,
+      sender_user_id INTEGER NOT NULL,
+      sender_name TEXT NOT NULL,
+      message_text TEXT NOT NULL,
+      attachment_path TEXT DEFAULT NULL,
+      attachment_filename TEXT DEFAULT NULL,
+      attachment_mime TEXT DEFAULT NULL,
+      attachment_size_bytes INTEGER DEFAULT NULL,
+      is_read INTEGER NOT NULL DEFAULT 0,
+      read_at TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      expires_at TEXT NOT NULL DEFAULT (datetime('now', '+7 days'))
+    );
+
+    CREATE TABLE IF NOT EXISTS change_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      registration_id INTEGER NOT NULL REFERENCES registrations(id) ON DELETE CASCADE,
+      field_key TEXT NOT NULL,
+      current_value TEXT NOT NULL DEFAULT '',
+      requested_value TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'menunggu',
+      admin_note TEXT DEFAULT NULL,
+      reviewed_by INTEGER DEFAULT NULL,
+      reviewed_at TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS system_settings (
+      setting_key TEXT PRIMARY KEY,
+      setting_value TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS featured_programs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      slug TEXT NOT NULL UNIQUE,
+      title TEXT NOT NULL,
+      tagline TEXT NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '',
+      objectives TEXT NOT NULL DEFAULT '',
+      target_audience TEXT NOT NULL DEFAULT '',
+      activity_format TEXT NOT NULL DEFAULT '',
+      sample_activities_json TEXT NOT NULL DEFAULT '[]',
+      contribution_info TEXT NOT NULL DEFAULT '',
+      cover_media_id INTEGER DEFAULT NULL REFERENCES media_library(id) ON DELETE SET NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS testimonials (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      person_name TEXT NOT NULL,
+      role_or_batch TEXT NOT NULL,
+      province TEXT NOT NULL,
+      quote TEXT NOT NULL,
+      avatar_url TEXT DEFAULT NULL,
+      is_published INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   seedInitialData();
   runNonDestructiveMigrations();
+  purgeExpiredSupportMessages();
+}
+
+export function purgeExpiredSupportMessages() {
+  try {
+    const expired = db
+      .prepare("SELECT id, attachment_path FROM support_messages WHERE expires_at <= datetime('now')")
+      .all() as Array<{ id: number; attachment_path: string | null }>;
+    if (expired.length > 0) {
+      for (const row of expired) {
+        if (row.attachment_path && fs.existsSync(row.attachment_path)) {
+          fs.unlinkSync(row.attachment_path);
+        }
+      }
+      db.prepare("DELETE FROM support_messages WHERE expires_at <= datetime('now')").run();
+    }
+    db.prepare(`
+      DELETE FROM support_conversations
+      WHERE id NOT IN (SELECT DISTINCT conversation_id FROM support_messages)
+        AND created_at <= datetime('now', '-7 days')
+    `).run();
+  } catch {
+    // Non-fatal cleanup
+  }
 }
 
 function ensureColumn(table: string, column: string, colDef: string) {
@@ -501,6 +630,16 @@ function ensureColumn(table: string, column: string, colDef: string) {
 }
 
 function runNonDestructiveMigrations() {
+  // Safe column additions on users
+  ensureColumn('users', 'email_verified_at', 'TEXT DEFAULT NULL');
+  ensureColumn('users', 'token_version', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('users', 'failed_login_attempts', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('users', 'locked_until', 'TEXT DEFAULT NULL');
+  ensureColumn('users', 'notification_prefs_json', "TEXT NOT NULL DEFAULT '{\"email\":true,\"inApp\":true,\"announcements\":true}'");
+
+  // Ensure existing seeded users remain verified
+  db.prepare("UPDATE users SET email_verified_at = COALESCE(email_verified_at, created_at) WHERE email LIKE '%@dpbi.test'").run();
+
   // Safe column additions on registrations
   ensureColumn('registrations', 'district', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('registrations', 'school_grade', "TEXT NOT NULL DEFAULT ''");
@@ -512,6 +651,22 @@ function runNonDestructiveMigrations() {
   ensureColumn('registrations', 'contribution_plan', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('registrations', 'data_consent_accepted', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('registrations', 'draft_step', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('registrations', 'nisn', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('registrations', 'featured_programs_json', "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn('registrations', 'dpbi_knowledge', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('registrations', 'org_details_json', "TEXT NOT NULL DEFAULT '{}'");
+  ensureColumn('registrations', 'achievement_details_json', "TEXT NOT NULL DEFAULT '{}'");
+  ensureColumn('registrations', 'availability_status', "TEXT NOT NULL DEFAULT 'Siap dan Sanggup'");
+  ensureColumn('registrations', 'docs_submitted_at', 'TEXT DEFAULT NULL');
+  ensureColumn('registrations', 'consent_privacy_terms', 'INTEGER NOT NULL DEFAULT 0');
+
+  ensureColumn('satu_sync_logs', 'idempotency_key', 'TEXT DEFAULT NULL');
+
+  // Seed default system settings
+  const insSetting = db.prepare('INSERT OR IGNORE INTO system_settings (setting_key, setting_value) VALUES (?, ?)');
+  insSetting.run('require_email_verification', '1');
+  insSetting.run('satu_endpoint_url', process.env.SATU_API_BASE_URL || 'https://satu.dutapelajarberbudaya.web.id/api/v1');
+  insSetting.run('chat_retention_days', '7');
 
   // Seed Site Identity if missing
   const hasIdentity = db.prepare('SELECT id FROM site_identity WHERE id = 1').get();
@@ -758,7 +913,107 @@ function runNonDestructiveMigrations() {
       insF.run(pid, 4, 'contributionPlan', 'Rencana Kontribusi Jika Terpilih sebagai Duta DPBI', 'textarea', 'Jelaskan program/kegiatan konkret yang ingin Anda jalankan di sekolah/daerah.', '', '[]', 1, 0, null, 19);
       insF.run(pid, 5, 'dataProcessingConsent', 'Saya menyetujui pemrosesan data pribadi saya untuk keperluan seleksi dan administrasi ekosistem SATU DPBI sesuai Kebijakan Privasi.', 'consent', '', '', '[]', 1, 0, null, 22);
     }
+
+    // Seed ADMISSION DPBI 6 document checklist items non-destructively
+    const insDoc = db.prepare(`
+      INSERT OR IGNORE INTO document_requirements (
+        program_id, doc_key, name, description, instructions, is_required, allowed_formats_json, max_size_mb, allow_revision, deadline_at, sort_order
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, '2027-02-28T23:59:59+07:00', ?)
+    `);
+    insDoc.run(pid, 'bukti_ig_story', 'Bukti Membagikan Poster (Instagram Story)', 'Tangkapan layar bukti membagikan poster resmi ADMISSION DPBI melalui Instagram Story.', 'Pastikan nama akun Instagram terlihat jelas dan poster tidak terpotong.', 1, JSON.stringify(['jpg', 'jpeg', 'png', 'pdf']), 5, 6);
+    insDoc.run(pid, 'bukti_ig_feed', 'Bukti Membagikan Poster (Instagram Feed)', 'Tangkapan layar bukti membagikan poster resmi ADMISSION DPBI pada Instagram Feed pribadi.', 'Pastikan akun Instagram tidak dikunci (private) selama proses verifikasi.', 1, JSON.stringify(['jpg', 'jpeg', 'png', 'pdf']), 5, 7);
+    insDoc.run(pid, 'bukti_follow_medsos', 'Bukti Mengikuti Media Sosial Resmi DPBI', 'Tangkapan layar bukti mengikuti akun media sosial resmi @dutapelajarberbudaya.', 'Lampirkan tangkapan layar status Mengikuti (Following) pada akun resmi DPBI.', 1, JSON.stringify(['jpg', 'jpeg', 'png', 'pdf']), 5, 8);
   }
+
+  // Seed Featured Cultural Programs (Behind The Culture, Sedapnya Warisanku, Budaya Masuk Sekolah)
+  const fpCount = (db.prepare('SELECT COUNT(*) as cnt FROM featured_programs').get() as { cnt: number }).cnt;
+  if (fpCount === 0) {
+    const mRows = db.prepare('SELECT id FROM media_library ORDER BY id ASC').all() as Array<{ id: number }>;
+    const insFp = db.prepare(`
+      INSERT INTO featured_programs (
+        slug, title, tagline, description, objectives, target_audience, activity_format,
+        sample_activities_json, contribution_info, cover_media_id, is_active, sort_order
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+    `);
+    insFp.run(
+      'behind-the-culture',
+      'Behind The Culture',
+      'Eksplorasi Cerita & Nilai Luhur di Balik Tradisi Nusantara',
+      'Program dokumentasi kreatif yang mengajak pelajar menggali sejarah, filosofi, dan kisah para penjaga tradisi lokal di daerah masing-masing.',
+      'Menumbuhkan kepekaan riset budaya dan kemampuan bercerita digital pelajar terhadap warisan takbenda Nusantara.',
+      'Pelajar SMP/SMA/SMK/MA & Mahasiswa tahun awal yang tertarik pada jurnalisme budaya, fotografi, dan konten dokumenter.',
+      'Riset lapangan mini, wawancara tokoh adat/seniman lokal, dan publikasi konten dokumenter edukatif.',
+      JSON.stringify(['Dokumenter pendek pengrajin batik/tenun daerah', 'Arsip cerita rakyat lokal dalam format visual', 'Kampanye literasi bahasa daerah di media sosial']),
+      'Peserta menyusun minimal 1 karya dokumentasi budaya daerah selama masa aksi 3 bulan.',
+      mRows[0]?.id ?? null,
+      1
+    );
+    insFp.run(
+      'sedapnya-warisanku',
+      'Sedapnya Warisanku',
+      'Diplomasi Kuliner & Pangan Lokal Kebanggaan Daerah',
+      'Gerakan pelestarian gastronomi dan pangan tradisional Nusantara sebagai identitas budaya yang hidup dan berkelanjutan.',
+      'Memperkenalkan kembali kekayaan kuliner tradisional, resep keluarga, serta nilai filosofis sajian khas daerah kepada generasi muda.',
+      'Pelajar yang memiliki minat pada pelestarian kuliner daerah, edukasi pangan lokal, dan ekonomi kreatif.',
+      'Konten edukasi asal-usul kuliner daerah, festival pangan sekolah, dan kampanye bangga jajanan tradisional.',
+      JSON.stringify(['Video narasi sejarah kuliner khas kabupaten/kota', 'Direktori resep jajanan tradisional pelajar', 'Aksi kuliner ramah lingkungan bersama komunitas']),
+      'Peserta mempromosikan minimal 2 kekayaan kuliner tradisional dari provinsi/kabupaten asalnya.',
+      mRows[1]?.id ?? null,
+      2
+    );
+    insFp.run(
+      'budaya-masuk-sekolah',
+      'Budaya Masuk Sekolah',
+      'Gerakan Edukasi Karakter & Aksi Budaya di Lingkungan Sekolah',
+      'Inisiatif turun langsung ke sekolah untuk menghidupkan kegiatan literasi budaya, permainan tradisional, wastra, dan etika berbudaya antarpelajar.',
+      'Membangun ruang belajar yang akrab dengan budaya lokal agar pelajar bangga mengenakan dan merawat tradisi di keseharian.',
+      'Pelajar penggerak OSIS, ekstrakurikuler seni/budaya, dan duta literasi sekolah.',
+      'Lokakarya interaktif, pekan budaya pelajar, dan sosialisasi nilai kebhinekaan di sekolah.',
+      JSON.stringify(['Pekan Permainan Tradisional di sekolah', 'Lokakarya membatik atau aksara daerah', 'Pojok Literasi Budaya Nusantara di perpustakaan sekolah']),
+      'Peserta merancang dan melaksanakan minimal 1 kegiatan edukasi budaya bersama siswa di sekolah.',
+      mRows[2]?.id ?? null,
+      3
+    );
+  }
+
+  // Seed Testimonials
+  const testCount = (db.prepare('SELECT COUNT(*) as cnt FROM testimonials').get() as { cnt: number }).cnt;
+  if (testCount === 0) {
+    const insT = db.prepare('INSERT INTO testimonials (person_name, role_or_batch, province, quote, is_published, sort_order) VALUES (?, ?, ?, ?, 1, ?)');
+    insT.run('Nadia Kusuma Wardani', 'Delegasi DPBI Batch IV', 'DI Yogyakarta', 'Melalui ADMISSION DPBI, proses pendaftaran terasa sangat jelas dan terpandu. Pembekalan nasionalnya mempertemukan saya dengan sahabat pelajar dari Sabang sampai Merauke.', 1);
+    insT.run('M. Fajar Pratama', 'Delegasi DPBI Batch IV', 'Sumatera Barat', 'Program Budaya Masuk Sekolah memberi ruang nyata bagi pelajar daerah untuk mengangkat tradisi Minangkabau menjadi kegiatan seru di sekolah.', 2);
+    insT.run('Ni Luh Putu Ayu', 'Finalis Nasional DPBI', 'Bali', 'Sistem pelengkapan berkas yang terpisah membuat saya bisa mengisi formulir dengan tenang tanpa takut data hilang saat menyiapkan dokumen.', 3);
+  }
+
+  // Seed extra CMS pages (Tentang DPBI detailed, Parent Consent Policy, Contact Info)
+  const insExtraCms = db.prepare('INSERT OR IGNORE INTO cms_contents (section_key, title, subtitle, body_json) VALUES (?, ?, ?, ?)');
+  insExtraCms.run(
+    'tentang_dpbi',
+    'Tentang ADMISSION DPBI & Ekosistem SATU DPBI',
+    'Mengenal misi pelestarian budaya, kepemimpinan pelajar, dan kolaborasi nasional.',
+    JSON.stringify({
+      background: 'Duta Pelajar Berbudaya Indonesia (DPBI) hadir sebagai wadah resmi bagi pelajar Indonesia untuk menjadi penjaga warisan budaya Nusantara yang adaptif di era digital.',
+      vision: 'Mewujudkan generasi pelajar Indonesia yang berkarakter, bangga akan identitas budaya daerah, serta berdaya saing melalui kepemimpinan kolaboratif.',
+      missions: [
+        'Menyelenggarakan penjaringan dan pembinaan pelajar berbudaya dari 38 provinsi secara terbuka dan akuntabel.',
+        'Menghadirkan program aksi budaya berdampak melalui Behind The Culture, Sedapnya Warisanku, dan Budaya Masuk Sekolah.',
+        'Mengintegrasikan rekam jejak dan pendataan delegasi secara terpadu melalui ekosistem SATU DPBI.',
+      ],
+      values: ['Berbudaya', 'Bergerak', 'Berdampak', 'Berintegritas', 'Inklusif'],
+      organizer: 'Dewan Pengurus Nasional Duta Pelajar Berbudaya Indonesia — Terhubung dengan SATU DPBI.',
+    })
+  );
+  insExtraCms.run(
+    'parent_consent_policy',
+    'Kebijakan Persetujuan Orang Tua / Wali & Perlindungan Peserta Di Bawah Umur',
+    'Transparansi pengumpulan, penggunaan, penyimpanan, dan hak koreksi data peserta berusia di bawah 18 tahun.',
+    JSON.stringify({
+      purpose: 'Data pribadi peserta berusia di bawah 18 tahun dikumpulkan semata-mata untuk keperluan verifikasi status pelajar, pelaksanaan seleksi DPBI, komunikasi resmi panitia, dan administrasi kepesertaan.',
+      accessRights: 'Hanya panitia verifikator dan administrator berwenang pada sistem ADMISSION DPBI yang dapat mengakses berkas pribadi peserta melalui ruang penyimpanan privat terotorisasi.',
+      retentionPeriod: 'Dokumen persyaratan seleksi disimpan selama siklus batch aktif dan arsip administrasi resmi sesuai kebijakan DPBI; pesan live chat bantuan dihapus otomatis setiap 7 hari.',
+      correctionMechanism: 'Peserta atau orang tua/wali dapat mengajukan permohonan koreksi data melalui menu Formulir Saya / Permohonan Koreksi Data di Portal Peserta atau menghubungi Pusat Bantuan.',
+    })
+  );
 }
 
 function seedInitialData() {

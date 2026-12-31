@@ -235,19 +235,23 @@ export async function submitPersonaliaToSatu(payload: {
   programName: string;
   batchName: string;
   certificateCode: string | null;
-}) {
+}, idempotencyKey?: string) {
   if (!isSatuApiConfigured()) {
     return {
       synced: false,
       reason: 'SATU_DPBI_API_KEY belum dikonfigurasi di server.',
     };
   }
+  const headers: Record<string, string> = {
+    ...getAuthHeader(),
+    'Content-Type': 'application/json',
+  };
+  if (idempotencyKey) {
+    headers['Idempotency-Key'] = idempotencyKey;
+  }
   const res = await fetch(`${SATU_BASE}/platform/satu/personalia`, {
     method: 'POST',
-    headers: {
-      ...getAuthHeader(),
-      'Content-Type': 'application/json',
-    },
+    headers,
     body: JSON.stringify(payload),
     signal: AbortSignal.timeout(10000),
   });

@@ -432,3 +432,198 @@ export function deriveStageStatuses(params: {
     },
   ];
 }
+
+const COMMON_WEAK_PASSWORDS = new Set([
+  'password1234',
+  '123456789012',
+  'qwertyuiop12',
+  'admin1234567',
+  'dpbi20271234',
+  'indonesia123',
+  'katasandi123',
+]);
+
+export interface PasswordValidationResult {
+  valid: boolean;
+  score: 0 | 1 | 2 | 3 | 4;
+  strengthLabel: 'Sangat Lemah' | 'Lemah' | 'Cukup' | 'Kuat' | 'Sangat Kuat';
+  hasSymbol: boolean;
+  checks: {
+    minLength: boolean;
+    hasUpper: boolean;
+    hasLower: boolean;
+    hasDigit: boolean;
+    notCommon: boolean;
+    notIdentityMatch: boolean;
+  };
+  errors: string[];
+}
+
+export function validatePasswordStrength(
+  password: string,
+  identity?: { email?: string; fullName?: string }
+): PasswordValidationResult {
+  const pw = String(password || '');
+  const lowerPw = pw.toLowerCase();
+  const minLength = pw.length >= 12;
+  const hasUpper = /[A-Z]/.test(pw);
+  const hasLower = /[a-z]/.test(pw);
+  const hasDigit = /[0-9]/.test(pw);
+  const hasSymbol = /[^A-Za-z0-9]/.test(pw);
+  const notCommon = !COMMON_WEAK_PASSWORDS.has(lowerPw) && !/^(.)\1+$/.test(pw);
+
+  let notIdentityMatch = true;
+  if (identity?.email) {
+    const emailLocal = identity.email.split('@')[0]?.trim().toLowerCase() || '';
+    if (emailLocal.length >= 4 && lowerPw.includes(emailLocal)) {
+      notIdentityMatch = false;
+    }
+    if (lowerPw === identity.email.trim().toLowerCase()) {
+      notIdentityMatch = false;
+    }
+  }
+  if (identity?.fullName) {
+    const nameTokens = identity.fullName
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((t) => t.length >= 4);
+    if (nameTokens.some((tok) => lowerPw.includes(tok))) {
+      notIdentityMatch = false;
+    }
+  }
+
+  const errors: string[] = [];
+  if (!minLength) errors.push('Kata sandi minimal harus 12 karakter.');
+  if (!hasUpper) errors.push('Tambahkan minimal 1 huruf besar (A-Z).');
+  if (!hasLower) errors.push('Tambahkan minimal 1 huruf kecil (a-z).');
+  if (!hasDigit) errors.push('Tambahkan minimal 1 angka (0-9).');
+  if (!notCommon) errors.push('Kata sandi terlalu umum. Pilih kombinasi yang lebih unik.');
+  if (!notIdentityMatch) errors.push('Kata sandi tidak boleh mengandung nama atau email Anda.');
+
+  let scoreCount = 0;
+  if (minLength) scoreCount += 1;
+  if (hasUpper && hasLower) scoreCount += 1;
+  if (hasDigit) scoreCount += 1;
+  if (hasSymbol || pw.length >= 16) scoreCount += 1;
+  const valid = errors.length === 0;
+  const score = (valid ? Math.max(3, scoreCount) : Math.min(2, scoreCount)) as 0 | 1 | 2 | 3 | 4;
+  const labels: Array<'Sangat Lemah' | 'Lemah' | 'Cukup' | 'Kuat' | 'Sangat Kuat'> = [
+    'Sangat Lemah',
+    'Lemah',
+    'Cukup',
+    'Kuat',
+    'Sangat Kuat',
+  ];
+
+  return {
+    valid,
+    score,
+    strengthLabel: labels[score],
+    hasSymbol,
+    checks: { minLength, hasUpper, hasLower, hasDigit, notCommon, notIdentityMatch },
+    errors,
+  };
+}
+
+export function validateNisn(nisn: string): { valid: boolean; cleaned: string; message?: string } {
+  const cleaned = String(nisn || '').replace(/\s+/g, '').trim();
+  if (!cleaned) return { valid: false, cleaned, message: 'NISN wajib diisi.' };
+  if (!/^\d{10}$/.test(cleaned)) {
+    return { valid: false, cleaned, message: 'NISN harus terdiri dari tepat 10 digit angka.' };
+  }
+  return { valid: true, cleaned };
+}
+
+export interface SixPhaseNode {
+  key: 'draf' | 'formulir' | 'berkas' | 'verifikasi' | 'seleksi' | 'pengumuman';
+  label: string;
+  status: 'selesai' | 'berlangsung' | 'revisi' | 'menunggu';
+  updatedAt: string | null;
+  description: string;
+}
+
+export function deriveSixPhaseTimeline(params: {
+  createdAt: string | null;
+  submittedAt: string | null;
+  docsSubmittedAt: string | null;
+  adminStatus: AdminStageStatus;
+  accountActive: boolean;
+  cbtStatus: CbtParticipationStatus;
+  videoStatus: VideoSubmissionStatus;
+  finalDecision: FinalDecision;
+  announcementPublished: boolean;
+  updatedAt?: string | null;
+}): SixPhaseNode[] {
+  const formSubmitted = Boolean(params.submittedAt);
+  const docsSubmitted = Boolean(params.docsSubmittedAt) || (params.adminStatus !== 'draft' && formSubmitted);
+  const verifiedDone = params.adminStatus === 'lolos' && params.accountActive;
+  const revisionNeeded = params.adminStatus === 'perlu_perbaikan';
+  const selectionDone = params.cbtStatus === 'selesai_dinilai' && params.videoStatus === 'diterima';
+  const announced = params.announcementPublished && params.finalDecision !== 'belum_ditetapkan';
+
+  return [
+    {
+      key: 'draf',
+      label: 'Draf',
+      status: 'selesai',
+      updatedAt: params.createdAt,
+      description: 'Akun & draf pendaftaran tercatat di ADMISSION DPBI.',
+    },
+    {
+      key: 'formulir',
+      label: 'Formulir Terkirim',
+      status: formSubmitted ? 'selesai' : 'berlangsung',
+      updatedAt: params.submittedAt,
+      description: formSubmitted ? 'Biodata utama telah dikirim dan mendapat Nomor Registrasi.' : 'Lengkapi 5 langkah formulir utama.',
+    },
+    {
+      key: 'berkas',
+      label: 'Pelengkapan Berkas',
+      status: revisionNeeded ? 'revisi' : docsSubmitted ? 'selesai' : formSubmitted ? 'berlangsung' : 'menunggu',
+      updatedAt: params.docsSubmittedAt,
+      description: revisionNeeded
+        ? 'Ada dokumen yang perlu diperbaiki sesuai catatan panitia.'
+        : docsSubmitted
+          ? 'Seluruh berkas persyaratan telah dikirim untuk diperiksa.'
+          : 'Unggah dokumen persyaratan melalui daftar checklist.',
+    },
+    {
+      key: 'verifikasi',
+      label: 'Verifikasi',
+      status: verifiedDone
+        ? 'selesai'
+        : revisionNeeded
+          ? 'revisi'
+          : params.adminStatus === 'tidak_lolos'
+            ? 'revisi'
+            : docsSubmitted
+              ? 'berlangsung'
+              : 'menunggu',
+      updatedAt: params.updatedAt || null,
+      description: verifiedDone
+        ? 'Seluruh dokumenmu telah diverifikasi dan dinyatakan valid.'
+        : revisionNeeded
+          ? 'Menunggu unggah ulang dokumen yang ditandai revisi.'
+          : 'Tim Verifikator sedang memeriksa kelengkapan dan keabsahan dokumen.',
+    },
+    {
+      key: 'seleksi',
+      label: 'Seleksi',
+      status: selectionDone ? 'selesai' : verifiedDone ? 'berlangsung' : 'menunggu',
+      updatedAt: params.updatedAt || null,
+      description: verifiedDone
+        ? 'Tahap CBT dan Video Profil terbuka untuk dikerjakan.'
+        : 'Terbuka otomatis setelah verifikasi administrasi disetujui.',
+    },
+    {
+      key: 'pengumuman',
+      label: 'Pengumuman',
+      status: announced ? 'selesai' : 'menunggu',
+      updatedAt: announced ? params.updatedAt || null : null,
+      description: announced
+        ? 'Keputusan resmi seleksi telah diterbitkan oleh panitia.'
+        : 'Pantau jadwal pengumuman resmi melalui dashboard atau /hasil-seleksi.',
+    },
+  ];
+}
+

@@ -1,8 +1,9 @@
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
+import Database from 'better-sqlite3';
 import multer from 'multer';
-import { BACKUPS_DIR, PUBLIC_MEDIA_DIR, db } from '../db';
+import { BACKUPS_DIR, DB_PATH, PUBLIC_MEDIA_DIR, db } from '../db';
 import { type AuthenticatedRequest, requirePermission, writeAuditLog } from '../auth';
 import { ADMIN_ROLE_LABELS, ROLE_PERMISSIONS } from '../../src/lib/selectionEngine';
 import { submitPersonaliaToSatu } from '../satuAdapter';
@@ -141,10 +142,10 @@ adminCmsRouter.get('/media', requirePermission('overview'), (req, res) => {
 });
 
 adminCmsRouter.post('/media', requirePermission('media_manage'), mediaUpload.single('file'), (req: AuthenticatedRequest, res) => {
-  if (!req.file) return res.status(400).json({ error: 'Pilih file gambar terlebih dahulu.' });
+  if (!req.file) return res.status(400).json({ error: 'Pilih file gambar atau dokumen PDF terlebih dahulu.' });
   const ext = (req.file.originalname.split('.').pop() || '').toLowerCase();
-  if (!['png', 'jpg', 'jpeg', 'webp'].includes(ext)) {
-    return res.status(400).json({ error: 'Format gambar Media Library hanya mendukung PNG, JPG, JPEG, atau WEBP.' });
+  if (!['png', 'jpg', 'jpeg', 'webp', 'pdf'].includes(ext)) {
+    return res.status(400).json({ error: 'Format Media Library mendukung PNG, JPG, JPEG, WEBP, dan PDF.' });
   }
   const safeBase = req.file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_');
   const uniqueName = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${safeBase}`;
@@ -547,6 +548,7 @@ adminCmsRouter.post('/integrations/satu-sync-batch', requirePermission('personal
   let lastError: string | null = null;
 
   for (const row of eligible) {
+    const idempotencyKey = `dpbi-batch-${row.id}-${row.registration_number}`;
     const payload = {
       fullName: row.full_name,
       registrationNumber: row.registration_number,
@@ -557,33 +559,33 @@ adminCmsRouter.post('/integrations/satu-sync-batch', requirePermission('personal
       certificateCode: row.certificate_code,
     };
     try {
-      const syncRes = await submitPersonaliaToSatu(payload);
+      const syncRes = await submitPersonaliaToSatu(payload, idempotencyKey);
       if (syncRes.synced) {
         db.prepare("UPDATE final_results SET synced_personalia_at = datetime('now') WHERE registration_id = ?").run(row.id);
         db.prepare(
-          'INSERT INTO satu_sync_logs (registration_id, sync_type, status, request_payload_json, response_json, triggered_by) VALUES (?, ?, ?, ?, ?, ?)'
-        ).run(row.id, 'personalia_batch', 'success', JSON.stringify(payload), JSON.stringify(syncRes.response), staff.full_name);
+          'INSERT INTO satu_sync_logs (registration_id, sync_type, status, request_payload_json, response_json, triggered_by, idempotency_key) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        ).run(row.id, 'personalia_batch', 'success', JSON.stringify(payload), JSON.stringify(syncRes.response), staff.full_name, idempotencyKey);
         synced += 1;
       } else {
         failed += 1;
         lastError = syncRes.reason || 'SATU_DPBI_API_KEY belum dikonfigurasi.';
         db.prepare(
-          'INSERT INTO satu_sync_logs (registration_id, sync_type, status, request_payload_json, error_message, triggered_by) VALUES (?, ?, ?, ?, ?, ?)'
-        ).run(row.id, 'personalia_batch', 'failed', JSON.stringify(payload), lastError, staff.full_name);
+          'INSERT INTO satu_sync_logs (registration_id, sync_type, status, request_payload_json, error_message, triggered_by, idempotency_key) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        ).run(row.id, 'personalia_batch', 'failed', JSON.stringify(payload), lastError, staff.full_name, idempotencyKey);
       }
     } catch (err) {
       failed += 1;
       lastError = err instanceof Error ? err.message : 'Gagal menghubungi SATU DPBI';
       db.prepare(
-        'INSERT INTO satu_sync_logs (registration_id, sync_type, status, request_payload_json, error_message, triggered_by) VALUES (?, ?, ?, ?, ?, ?)'
-      ).run(row.id, 'personalia_batch', 'failed', JSON.stringify(payload), lastError, staff.full_name);
+        'INSERT INTO satu_sync_logs (registration_id, sync_type, status, request_payload_json, error_message, triggered_by, idempotency_key) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      ).run(row.id, 'personalia_batch', 'failed', JSON.stringify(payload), lastError, staff.full_name, idempotencyKey);
     }
   }
 
   res.json({ ok: failed === 0 && eligible.length > 0, eligibleCount: eligible.length, synced, failed, lastError });
 });
 
-// 8. Backup & Recovery Snapshot Console
+// 8. Backup & Recovery Snapshot Console (including Safe Restore)
 adminCmsRouter.get('/backups', requirePermission('backup_manage'), (_req, res) => {
   const backups = db.prepare('SELECT * FROM backup_history ORDER BY id DESC LIMIT 30').all();
   res.json({ backups });
@@ -629,4 +631,229 @@ adminCmsRouter.get('/backups/:id/download', requirePermission('backup_manage'), 
     return res.status(404).json({ error: 'Berkas backup sudah tidak tersedia di disk.' });
   }
   res.download(target, row.filename);
+});
+
+adminCmsRouter.post('/backups/:id/restore', requirePermission('backup_manage'), async (req: AuthenticatedRequest, res) => {
+  const row = db.prepare('SELECT * FROM backup_history WHERE id = ?').get(Number(req.params.id)) as any;
+  if (!row) return res.status(404).json({ error: 'Snapshot backup tidak ditemukan.' });
+  const sourcePath = path.resolve(BACKUPS_DIR, path.basename(row.filename));
+  if (!sourcePath.startsWith(BACKUPS_DIR + path.sep) || !fs.existsSync(sourcePath)) {
+    return res.status(404).json({ error: 'Berkas backup tidak ditemukan di penyimpanan.' });
+  }
+
+  const staff = getStaffActor(req.auth!.userId)!;
+  try {
+    // 1. Pre-restore safety snapshot
+    const preStamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const preName = `dpbi-pre-restore-${preStamp}.sqlite`;
+    const prePath = path.resolve(BACKUPS_DIR, preName);
+    await db.backup(prePath);
+    const preStat = fs.statSync(prePath);
+    db.prepare(
+      'INSERT INTO backup_history (backup_type, filename, file_path, file_size_bytes, created_by, notes) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('pre_restore_safety', preName, preName, preStat.size, staff.full_name, `Auto-snapshot sebelum restore ${row.filename}`);
+
+    // 2. Restore backup cleanly via SQLite online backup API
+    const srcDb = new Database(sourcePath, { readonly: true });
+    await srcDb.backup(DB_PATH);
+    srcDb.close();
+
+    writeAuditLog({
+      actorId: staff.id,
+      actorName: staff.full_name,
+      actorRole: staff.role_key,
+      action: 'SYSTEM_BACKUP_RESTORED',
+      entityType: 'backup',
+      entityId: row.id,
+      after: { restoredFrom: row.filename, safetySnapshot: preName },
+      req,
+    });
+    return res.json({ ok: true, restoredFrom: row.filename, safetySnapshot: preName });
+  } catch (err) {
+    return res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memulihkan database dari snapshot.' });
+  }
+});
+
+// 9. Featured Cultural Programs CMS (Behind The Culture, Sedapnya Warisanku, Budaya Masuk Sekolah)
+adminCmsRouter.get('/featured-programs', requirePermission('overview'), (_req, res) => {
+  const rows = db
+    .prepare(`
+      SELECT fp.*, m.file_url as cover_url
+      FROM featured_programs fp
+      LEFT JOIN media_library m ON m.id = fp.cover_media_id
+      ORDER BY fp.sort_order ASC, fp.id ASC
+    `)
+    .all() as any[];
+  res.json({
+    featuredPrograms: rows.map((fp) => ({
+      id: fp.id,
+      slug: fp.slug,
+      title: fp.title,
+      tagline: fp.tagline,
+      description: fp.description,
+      objectives: fp.objectives,
+      targetAudience: fp.target_audience,
+      activityFormat: fp.activity_format,
+      sampleActivities: JSON.parse(fp.sample_activities_json || '[]'),
+      contributionInfo: fp.contribution_info,
+      coverMediaId: fp.cover_media_id,
+      coverUrl: fp.cover_url,
+      isActive: Boolean(fp.is_active),
+      sortOrder: fp.sort_order,
+    })),
+  });
+});
+
+adminCmsRouter.post('/featured-programs', requirePermission('cms_manage'), (req, res) => {
+  const b = req.body || {};
+  const title = String(b.title || '').trim();
+  if (!title) return res.status(400).json({ error: 'Judul program unggulan wajib diisi.' });
+  const slug = String(b.slug || title.toLowerCase().replace(/[^a-z0-9]+/g, '-')).replace(/^-|-$/g, '');
+  const ins = db
+    .prepare(`
+      INSERT INTO featured_programs (
+        slug, title, tagline, description, objectives, target_audience, activity_format,
+        sample_activities_json, contribution_info, cover_media_id, is_active, sort_order
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    .run(
+      slug,
+      title,
+      String(b.tagline || ''),
+      String(b.description || ''),
+      String(b.objectives || ''),
+      String(b.targetAudience || ''),
+      String(b.activityFormat || ''),
+      JSON.stringify(Array.isArray(b.sampleActivities) ? b.sampleActivities : []),
+      String(b.contributionInfo || ''),
+      b.coverMediaId ? Number(b.coverMediaId) : null,
+      b.isActive !== false ? 1 : 0,
+      Number(b.sortOrder || 10)
+    );
+  res.status(201).json({ id: Number(ins.lastInsertRowid) });
+});
+
+adminCmsRouter.patch('/featured-programs/:id', requirePermission('cms_manage'), (req, res) => {
+  const id = Number(req.params.id);
+  const ex = db.prepare('SELECT * FROM featured_programs WHERE id = ?').get(id) as any;
+  if (!ex) return res.status(404).json({ error: 'Program unggulan tidak ditemukan.' });
+  const b = req.body || {};
+  db.prepare(`
+    UPDATE featured_programs SET
+      title = ?, tagline = ?, description = ?, objectives = ?, target_audience = ?,
+      activity_format = ?, sample_activities_json = ?, contribution_info = ?,
+      cover_media_id = ?, is_active = ?, sort_order = ?
+    WHERE id = ?
+  `).run(
+    b.title ?? ex.title,
+    b.tagline ?? ex.tagline,
+    b.description ?? ex.description,
+    b.objectives ?? ex.objectives,
+    b.targetAudience ?? ex.target_audience,
+    b.activityFormat ?? ex.activity_format,
+    b.sampleActivities ? JSON.stringify(b.sampleActivities) : ex.sample_activities_json,
+    b.contributionInfo ?? ex.contribution_info,
+    b.coverMediaId !== undefined ? (b.coverMediaId ? Number(b.coverMediaId) : null) : ex.cover_media_id,
+    b.isActive !== undefined ? (b.isActive ? 1 : 0) : ex.is_active,
+    b.sortOrder !== undefined ? Number(b.sortOrder) : ex.sort_order,
+    id
+  );
+  res.json({ ok: true });
+});
+
+adminCmsRouter.delete('/featured-programs/:id', requirePermission('cms_manage'), (req, res) => {
+  db.prepare('DELETE FROM featured_programs WHERE id = ?').run(Number(req.params.id));
+  res.json({ ok: true });
+});
+
+// 10. Testimonials CMS
+adminCmsRouter.get('/testimonials', requirePermission('overview'), (_req, res) => {
+  const rows = db.prepare('SELECT * FROM testimonials ORDER BY sort_order ASC, id ASC').all() as any[];
+  res.json({
+    testimonials: rows.map((t) => ({
+      id: t.id,
+      personName: t.person_name,
+      roleOrBatch: t.role_or_batch,
+      province: t.province,
+      quote: t.quote,
+      avatarUrl: t.avatar_url,
+      isPublished: Boolean(t.is_published),
+      sortOrder: t.sort_order,
+    })),
+  });
+});
+
+adminCmsRouter.post('/testimonials', requirePermission('cms_manage'), (req, res) => {
+  const b = req.body || {};
+  if (!String(b.personName || '').trim() || !String(b.quote || '').trim()) {
+    return res.status(400).json({ error: 'Nama narasumber dan kutipan testimoni wajib diisi.' });
+  }
+  const ins = db
+    .prepare('INSERT INTO testimonials (person_name, role_or_batch, province, quote, avatar_url, is_published, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(
+      String(b.personName).trim(),
+      String(b.roleOrBatch || 'Delegasi DPBI').trim(),
+      String(b.province || 'Indonesia').trim(),
+      String(b.quote).trim(),
+      b.avatarUrl ? String(b.avatarUrl).trim() : null,
+      b.isPublished !== false ? 1 : 0,
+      Number(b.sortOrder || 10)
+    );
+  res.status(201).json({ id: Number(ins.lastInsertRowid) });
+});
+
+adminCmsRouter.patch('/testimonials/:id', requirePermission('cms_manage'), (req, res) => {
+  const id = Number(req.params.id);
+  const ex = db.prepare('SELECT * FROM testimonials WHERE id = ?').get(id) as any;
+  if (!ex) return res.status(404).json({ error: 'Testimoni tidak ditemukan.' });
+  const b = req.body || {};
+  db.prepare('UPDATE testimonials SET person_name = ?, role_or_batch = ?, province = ?, quote = ?, is_published = ?, sort_order = ? WHERE id = ?').run(
+    b.personName ?? ex.person_name,
+    b.roleOrBatch ?? ex.role_or_batch,
+    b.province ?? ex.province,
+    b.quote ?? ex.quote,
+    b.isPublished !== undefined ? (b.isPublished ? 1 : 0) : ex.is_published,
+    b.sortOrder !== undefined ? Number(b.sortOrder) : ex.sort_order,
+    id
+  );
+  res.json({ ok: true });
+});
+
+adminCmsRouter.delete('/testimonials/:id', requirePermission('cms_manage'), (req, res) => {
+  db.prepare('DELETE FROM testimonials WHERE id = ?').run(Number(req.params.id));
+  res.json({ ok: true });
+});
+
+// 11. System Settings (Email OTP Verification Toggle, SATU Endpoint URL, Chat Retention)
+adminCmsRouter.get('/settings', requirePermission('overview'), (_req, res) => {
+  const rows = db.prepare('SELECT setting_key, setting_value, updated_at FROM system_settings').all() as Array<{
+    setting_key: string;
+    setting_value: string;
+    updated_at: string;
+  }>;
+  const map: Record<string, string> = {};
+  for (const r of rows) map[r.setting_key] = r.setting_value;
+  res.json({ settings: map });
+});
+
+adminCmsRouter.put('/settings', requirePermission('integrations_manage'), (req: AuthenticatedRequest, res) => {
+  const allowedKeys = ['require_email_verification', 'satu_endpoint_url', 'chat_retention_days'];
+  const upsert = db.prepare("INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (?, ?, datetime('now')) ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = datetime('now')");
+  for (const k of allowedKeys) {
+    if (req.body?.[k] !== undefined) {
+      upsert.run(k, String(req.body[k]));
+    }
+  }
+  const staff = getStaffActor(req.auth!.userId)!;
+  writeAuditLog({
+    actorId: staff.id,
+    actorName: staff.full_name,
+    actorRole: staff.role_key,
+    action: 'SYSTEM_SETTINGS_UPDATED',
+    entityType: 'system_settings',
+    entityId: 'global',
+    after: req.body,
+    req,
+  });
+  res.json({ ok: true });
 });

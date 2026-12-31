@@ -3,18 +3,20 @@ import {
   CheckCircle2,
   Eye,
   FileEdit,
+  FileText,
   History,
   Image as ImageIcon,
   Images,
   Palette,
   Plus,
+  Quote,
   Save,
   Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { apiFetch } from '../../api/client';
-import type { CmsArticle, GalleryAlbum, MediaAsset } from '../../types';
+import type { CmsArticle, FeaturedProgramItem, GalleryAlbum, MediaAsset, TestimonialItem } from '../../types';
 
 const MEDIA_CATEGORIES = ['Hero', 'Kegiatan DPBI', 'Galeri', 'Program', 'Dokumentasi', 'Mitra', 'Banner', 'Lainnya'];
 const FOCAL_POSITIONS = [
@@ -140,11 +142,11 @@ export function MediaLibraryPanel({
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-[#1A1A24] mb-1">File Gambar (PNG/JPG/WEBP) *</label>
+              <label className="block text-xs font-semibold text-[#1A1A24] mb-1">File Gambar / PDF (PNG/JPG/WEBP/PDF) *</label>
               <input
                 type="file"
                 required
-                accept=".png,.jpg,.jpeg,.webp"
+                accept=".png,.jpg,.jpeg,.webp,.pdf"
                 onChange={(e) => setFile(e.target.files?.[0] || null)}
                 className="w-full text-xs border border-[#E4E6EC] rounded-xl p-2 bg-[#FDFBF7]"
               />
@@ -238,12 +240,25 @@ export function MediaLibraryPanel({
           {media.map((m) => (
             <div key={m.id} className="border border-[#E4E6EC] rounded-xl overflow-hidden bg-[#FDFBF7] flex flex-col">
               <div className="aspect-[16/10] bg-[#1A1A24] relative overflow-hidden">
-                <img
-                  src={m.fileUrl}
-                  alt={m.altText || m.title}
-                  className="w-full h-full object-cover"
-                  style={{ objectPosition: m.focalPosition || 'center center' }}
-                />
+                {m.mimeType === 'application/pdf' || m.fileUrl.toLowerCase().endsWith('.pdf') ? (
+                  <a
+                    href={m.fileUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full h-full flex flex-col items-center justify-center bg-[#FDFBF7] text-[#6E4F2A] p-4 text-center hover:bg-[#FDF5E6]"
+                  >
+                    <FileText className="w-10 h-10 text-[#B8860B] mb-1.5" />
+                    <span className="text-xs font-bold text-[#1A1A24] line-clamp-1">{m.filename}</span>
+                    <span className="text-[10px] text-[#636675] mt-0.5">Dokumen PDF Publik</span>
+                  </a>
+                ) : (
+                  <img
+                    src={m.fileUrl}
+                    alt={m.altText || m.title}
+                    className="w-full h-full object-cover"
+                    style={{ objectPosition: m.focalPosition || 'center center' }}
+                  />
+                )}
                 <span className="absolute top-2 left-2 px-2 py-0.5 text-[10px] font-bold bg-[#1A1A24]/85 text-[#F5D98F] rounded">
                   {m.category}
                 </span>
@@ -1146,5 +1161,300 @@ export function SiteIdentityPanel({ onAction }: { onAction: (msg: string) => voi
         {saving ? 'Menyimpan...' : 'Simpan Pengaturan Identitas Website'}
       </button>
     </form>
+  );
+}
+
+export function FeaturedProgramsCmsPanel({ onAction }: { onAction: (msg: string) => void }) {
+  const [programs, setPrograms] = useState<FeaturedProgramItem[]>([]);
+  const [media, setMedia] = useState<MediaAsset[]>([]);
+  const [title, setTitle] = useState('');
+  const [tagline, setTagline] = useState('');
+  const [description, setDescription] = useState('');
+  const [targetAudience, setTargetAudience] = useState('Pelajar & Mahasiswa Aktif');
+  const [activityFormat, setActivityFormat] = useState('Kampanye Budaya & Edukasi Publik');
+  const [coverMediaId, setCoverMediaId] = useState('');
+
+  const loadData = async () => {
+    const [fpRes, mRes] = await Promise.all([
+      apiFetch<{ featuredPrograms: FeaturedProgramItem[] }>('/api/admin/featured-programs', { authScope: 'staff' }),
+      apiFetch<{ media: MediaAsset[] }>('/api/admin/media', { authScope: 'staff' }),
+    ]);
+    setPrograms(fpRes.featuredPrograms || []);
+    setMedia((mRes.media || []).filter((m) => m.mimeType !== 'application/pdf'));
+  };
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const handleCreate = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) return;
+    await apiFetch('/api/admin/featured-programs', {
+      method: 'POST',
+      authScope: 'staff',
+      body: JSON.stringify({
+        title,
+        tagline,
+        description,
+        targetAudience,
+        activityFormat,
+        coverMediaId: coverMediaId ? Number(coverMediaId) : null,
+      }),
+    });
+    setTitle('');
+    setTagline('');
+    setDescription('');
+    setCoverMediaId('');
+    onAction('Program Budaya Unggulan baru ditambahkan.');
+    await loadData();
+  };
+
+  return (
+    <div className="space-y-6">
+      <form onSubmit={handleCreate} className="bg-white border border-[#E4E6EC] rounded-2xl p-6 space-y-4 shadow-sm">
+        <div className="flex items-center gap-2">
+          <Sparkles className="w-5 h-5 text-[#B8860B]" />
+          <div>
+            <h2 className="font-display text-xl font-bold text-[#1A1A24]">CMS Program Budaya Unggulan</h2>
+            <p className="text-xs text-[#636675]">
+              Kelola inisiatif budaya seperti Behind The Culture, Sedapnya Warisanku, dan Budaya Masuk Sekolah.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <input
+            type="text"
+            required
+            placeholder="Nama Program Budaya *"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            className="px-3 py-2 border border-[#E4E6EC] rounded-xl"
+          />
+          <input
+            type="text"
+            placeholder="Tagline Program"
+            value={tagline}
+            onChange={(e) => setTagline(e.target.value)}
+            className="px-3 py-2 border border-[#E4E6EC] rounded-xl"
+          />
+          <input
+            type="text"
+            placeholder="Target Sasaran"
+            value={targetAudience}
+            onChange={(e) => setTargetAudience(e.target.value)}
+            className="px-3 py-2 border border-[#E4E6EC] rounded-xl"
+          />
+          <select
+            value={coverMediaId}
+            onChange={(e) => setCoverMediaId(e.target.value)}
+            className="px-3 py-2 border border-[#E4E6EC] rounded-xl bg-white"
+          >
+            <option value="">-- Pilih Gambar Sampul (Opsional) --</option>
+            {media.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.title}
+              </option>
+            ))}
+          </select>
+        </div>
+        <textarea
+          rows={2}
+          placeholder="Deskripsi singkat program budaya..."
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          className="w-full px-3 py-2 text-xs border border-[#E4E6EC] rounded-xl"
+        />
+        <button
+          type="submit"
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#1A1A24] bg-[#D4A017] hover:bg-[#B8860B] hover:text-white rounded-xl cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+          Tambah Program Unggulan
+        </button>
+      </form>
+
+      <div className="bg-white border border-[#E4E6EC] rounded-2xl p-6 space-y-3 shadow-sm">
+        <h3 className="font-display text-lg font-bold text-[#1A1A24]">Daftar Program Unggulan ({programs.length})</h3>
+        <div className="divide-y divide-[#E4E6EC] text-xs">
+          {programs.map((fp) => (
+            <div key={fp.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="max-w-xl">
+                <p className="font-bold text-[#1A1A24]">
+                  {fp.title} <span className="font-normal text-[#636675]">({fp.tagline})</span>
+                </p>
+                <p className="text-[#4B4E5C] mt-0.5 line-clamp-2">{fp.description}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await apiFetch(`/api/admin/featured-programs/${fp.id}`, {
+                      method: 'PATCH',
+                      authScope: 'staff',
+                      body: JSON.stringify({ isActive: !fp.isActive }),
+                    });
+                    loadData();
+                  }}
+                  className={`px-3 py-1 rounded-lg font-semibold border cursor-pointer ${
+                    fp.isActive ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-slate-50 border-slate-200 text-slate-600'
+                  }`}
+                >
+                  {fp.isActive ? 'Tayang' : 'Disembunyikan'}
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await apiFetch(`/api/admin/featured-programs/${fp.id}`, {
+                      method: 'DELETE',
+                      authScope: 'staff',
+                    });
+                    onAction(`Program "${fp.title}" dihapus.`);
+                    loadData();
+                  }}
+                  className="px-2.5 py-1 text-red-700 border border-red-200 rounded-lg cursor-pointer"
+                >
+                  Hapus
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function TestimonialsCmsPanel({ onAction }: { onAction: (msg: string) => void }) {
+  const [items, setItems] = useState<TestimonialItem[]>([]);
+  const [personName, setPersonName] = useState('');
+  const [roleOrBatch, setRoleOrBatch] = useState('Duta Pelajar Berbudaya Indonesia');
+  const [province, setProvince] = useState('');
+  const [quote, setQuote] = useState('');
+
+  const loadData = async () => {
+    const res = await apiFetch<{ testimonials: TestimonialItem[] }>('/api/admin/testimonials', { authScope: 'staff' });
+    setItems(res.testimonials || []);
+  };
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const handleCreate = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!personName.trim() || !quote.trim()) return;
+    await apiFetch('/api/admin/testimonials', {
+      method: 'POST',
+      authScope: 'staff',
+      body: JSON.stringify({ personName, roleOrBatch, province: province || 'Indonesia', quote }),
+    });
+    setPersonName('');
+    setProvince('');
+    setQuote('');
+    onAction('Testimoni alumni baru ditambahkan.');
+    await loadData();
+  };
+
+  return (
+    <div className="space-y-6">
+      <form onSubmit={handleCreate} className="bg-white border border-[#E4E6EC] rounded-2xl p-6 space-y-4 shadow-sm">
+        <div className="flex items-center gap-2">
+          <Quote className="w-5 h-5 text-[#B8860B]" />
+          <div>
+            <h2 className="font-display text-xl font-bold text-[#1A1A24]">CMS Testimoni Alumni &amp; Delegasi</h2>
+            <p className="text-xs text-[#636675]">Kutipan resmi alumni DPBI yang tampil di halaman beranda publik.</p>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <input
+            type="text"
+            required
+            placeholder="Nama Alumni *"
+            value={personName}
+            onChange={(e) => setPersonName(e.target.value)}
+            className="px-3 py-2 border border-[#E4E6EC] rounded-xl"
+          />
+          <input
+            type="text"
+            placeholder="Peran / Angkatan"
+            value={roleOrBatch}
+            onChange={(e) => setRoleOrBatch(e.target.value)}
+            className="px-3 py-2 border border-[#E4E6EC] rounded-xl"
+          />
+          <input
+            type="text"
+            placeholder="Asal Provinsi"
+            value={province}
+            onChange={(e) => setProvince(e.target.value)}
+            className="px-3 py-2 border border-[#E4E6EC] rounded-xl"
+          />
+        </div>
+        <textarea
+          rows={2}
+          required
+          placeholder="Kutipan pengalaman atau pesan inspiratif alumni *"
+          value={quote}
+          onChange={(e) => setQuote(e.target.value)}
+          className="w-full px-3 py-2 text-xs border border-[#E4E6EC] rounded-xl"
+        />
+        <button
+          type="submit"
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#1A1A24] bg-[#D4A017] hover:bg-[#B8860B] hover:text-white rounded-xl cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+          Tambah Testimoni
+        </button>
+      </form>
+
+      <div className="bg-white border border-[#E4E6EC] rounded-2xl p-6 space-y-3 shadow-sm">
+        <h3 className="font-display text-lg font-bold text-[#1A1A24]">Daftar Testimoni ({items.length})</h3>
+        <div className="divide-y divide-[#E4E6EC] text-xs">
+          {items.map((t) => (
+            <div key={t.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="max-w-xl">
+                <p className="font-bold text-[#1A1A24]">
+                  {t.personName} · <span className="font-normal text-[#636675]">{t.roleOrBatch} ({t.province})</span>
+                </p>
+                <p className="text-[#4B4E5C] italic mt-0.5">&ldquo;{t.quote}&rdquo;</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await apiFetch(`/api/admin/testimonials/${t.id}`, {
+                      method: 'PATCH',
+                      authScope: 'staff',
+                      body: JSON.stringify({ isPublished: !t.isPublished }),
+                    });
+                    loadData();
+                  }}
+                  className={`px-3 py-1 rounded-lg font-semibold border cursor-pointer ${
+                    t.isPublished ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-slate-50 border-slate-200 text-slate-600'
+                  }`}
+                >
+                  {t.isPublished ? 'Tayang' : 'Disembunyikan'}
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await apiFetch(`/api/admin/testimonials/${t.id}`, {
+                      method: 'DELETE',
+                      authScope: 'staff',
+                    });
+                    onAction(`Testimoni ${t.personName} dihapus.`);
+                    loadData();
+                  }}
+                  className="px-2.5 py-1 text-red-700 border border-red-200 rounded-lg cursor-pointer"
+                >
+                  Hapus
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }

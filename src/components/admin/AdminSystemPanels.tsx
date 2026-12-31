@@ -7,7 +7,10 @@ import {
   Link2,
   MessageSquare,
   RefreshCw,
+  RotateCcw,
+  Save,
   Send,
+  Settings,
   Shield,
   Users,
 } from 'lucide-react';
@@ -460,6 +463,8 @@ export function BackupAuditPanel({
 }) {
   const [backups, setBackups] = useState<any[]>([]);
   const [creating, setCreating] = useState(false);
+  const [restoreTarget, setRestoreTarget] = useState<any | null>(null);
+  const [restoring, setRestoring] = useState(false);
 
   const loadBackups = async () => {
     if (!canBackup) return;
@@ -479,8 +484,8 @@ export function BackupAuditPanel({
             <div className="flex items-center gap-2">
               <Database className="w-5 h-5 text-[#B8860B]" />
               <div>
-                <h2 className="font-display text-xl font-bold text-[#1A1A24]">Backup Database &amp; Snapshot Sistem</h2>
-                <p className="text-xs text-[#636675]">Buat salinan snapshot database SQLite secara konsisten dan unduh arsip cadangan.</p>
+                <h2 className="font-display text-xl font-bold text-[#1A1A24]">Backup Database &amp; Pemulihan Snapshot</h2>
+                <p className="text-xs text-[#636675]">Buat salinan snapshot database SQLite secara konsisten, unduh, atau pulihkan dengan snapshot pengaman otomatis.</p>
               </div>
             </div>
             <button
@@ -512,25 +517,79 @@ export function BackupAuditPanel({
           ) : (
             <div className="divide-y divide-[#E4E6EC] text-xs">
               {backups.map((b) => (
-                <div key={b.id} className="py-2.5 flex items-center justify-between gap-3">
+                <div key={b.id} className="py-2.5 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <p className="font-mono-num font-bold text-[#1A1A24]">{b.filename}</p>
                     <p className="text-[#636675]">
-                      {Math.round((b.file_size_bytes || 0) / 1024)} KB · Oleh {b.created_by} · {b.created_at}
+                      {Math.round((b.file_size_bytes || 0) / 1024)} KB · Oleh {b.created_by} · {b.created_at} · {b.notes}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => downloadWithAuth(`/api/admin/backups/${b.id}/download`, b.filename, 'staff')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 font-semibold text-[#1A1A24] border border-[#E4E6EC] rounded-xl hover:bg-[#FDFBF7] cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Unduh .sqlite
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => downloadWithAuth(`/api/admin/backups/${b.id}/download`, b.filename, 'staff')}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 font-semibold text-[#1A1A24] border border-[#E4E6EC] rounded-xl hover:bg-[#FDFBF7] cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Unduh .sqlite
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRestoreTarget(b)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl hover:bg-amber-100 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Pulihkan
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {restoreTarget && (
+        <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 border border-amber-200 shadow-lg">
+            <h3 className="font-display text-lg font-bold text-[#1A1A24]">Konfirmasi Pemulihan Database</h3>
+            <p className="text-xs text-[#4B4E5C] leading-relaxed">
+              Anda akan memulihkan database dari snapshot <strong className="font-mono-num">{restoreTarget.filename}</strong>.
+              Sebelum pemulihan dijalankan, sistem otomatis membuat <strong>pre-restore safety snapshot</strong> untuk mencegah kehilangan data.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRestoreTarget(null)}
+                className="px-4 py-2 text-xs font-semibold border border-[#E4E6EC] rounded-xl cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={restoring}
+                onClick={async () => {
+                  setRestoring(true);
+                  try {
+                    const res = await apiFetch<any>(`/api/admin/backups/${restoreTarget.id}/restore`, {
+                      method: 'POST',
+                      authScope: 'staff',
+                    });
+                    setRestoreTarget(null);
+                    onAction(`Database berhasil dipulihkan dari ${res.restoredFrom}. Snapshot pengaman: ${res.safetySnapshot}.`);
+                    await loadBackups();
+                  } catch (err) {
+                    onAction(err instanceof Error ? err.message : 'Gagal memulihkan snapshot.');
+                  } finally {
+                    setRestoring(false);
+                  }
+                }}
+                className="px-4 py-2 text-xs font-bold text-white bg-amber-700 hover:bg-amber-800 rounded-xl cursor-pointer"
+              >
+                {restoring ? 'Memulihkan...' : 'Ya, Pulihkan Sekarang'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -555,6 +614,103 @@ export function BackupAuditPanel({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+export function SystemSettingsPanel({ onAction }: { onAction: (msg: string) => void }) {
+  const [settings, setSettings] = useState<Record<string, string>>({
+    require_email_verification: 'true',
+    satu_endpoint_url: 'https://satu.dutapelajarberbudaya.web.id/api/v1',
+    chat_retention_days: '7',
+  });
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    apiFetch<{ settings: Record<string, string> }>('/api/admin/settings', { authScope: 'staff' }).then((res) => {
+      setSettings((prev) => ({ ...prev, ...(res.settings || {}) }));
+    });
+  }, []);
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await apiFetch('/api/admin/settings', {
+        method: 'PUT',
+        authScope: 'staff',
+        body: JSON.stringify(settings),
+      });
+      onAction('Pengaturan global sistem berhasil disimpan.');
+    } catch (err) {
+      onAction(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan sistem.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="bg-white border border-[#E4E6EC] rounded-2xl p-6 space-y-5 shadow-sm">
+      <div className="flex items-center gap-2 border-b border-[#E4E6EC] pb-4">
+        <Settings className="w-5 h-5 text-[#B8860B]" />
+        <div>
+          <h2 className="font-display text-xl font-bold text-[#1A1A24]">Pengaturan Keamanan &amp; Operasional Sistem</h2>
+          <p className="text-xs text-[#636675]">
+            Atur verifikasi OTP email pendaftar, endpoint gateway SATU DPBI, serta kebijakan retensi pesan Live Chat.
+          </p>
+        </div>
+      </div>
+
+      <div className="space-y-4 text-xs">
+        <label className="flex items-start gap-3 p-4 bg-[#FDFBF7] border border-[#E4E6EC] rounded-xl cursor-pointer">
+          <input
+            type="checkbox"
+            checked={settings.require_email_verification === 'true'}
+            onChange={(e) =>
+              setSettings((p) => ({ ...p, require_email_verification: e.target.checked ? 'true' : 'false' }))
+            }
+            className="mt-0.5"
+          />
+          <div>
+            <p className="font-bold text-[#1A1A24]">Wajibkan Verifikasi Email (OTP) Saat Pembuatan Akun Peserta</p>
+            <p className="text-[#636675] mt-0.5">
+              Jika aktif, peserta baru di /daftar-akun menerima kode OTP 6 digit untuk mengaktifkan akun sebelum mengisi formulir.
+            </p>
+          </div>
+        </label>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block font-semibold text-[#1A1A24] mb-1">Endpoint API SATU DPBI</label>
+            <input
+              type="url"
+              value={settings.satu_endpoint_url || ''}
+              onChange={(e) => setSettings((p) => ({ ...p, satu_endpoint_url: e.target.value }))}
+              className="w-full px-3 py-2 font-mono-num border border-[#E4E6EC] rounded-xl"
+            />
+          </div>
+          <div>
+            <label className="block font-semibold text-[#1A1A24] mb-1">Masa Retensi Chat Bantuan (Hari)</label>
+            <input
+              type="number"
+              min={1}
+              max={90}
+              value={settings.chat_retention_days || '7'}
+              onChange={(e) => setSettings((p) => ({ ...p, chat_retention_days: e.target.value }))}
+              className="w-full px-3 py-2 font-mono-num border border-[#E4E6EC] rounded-xl"
+            />
+          </div>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        disabled={saving}
+        onClick={handleSave}
+        className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-[#1A1A24] bg-[#D4A017] hover:bg-[#B8860B] hover:text-white rounded-xl cursor-pointer"
+      >
+        <Save className="w-3.5 h-3.5" />
+        {saving ? 'Menyimpan...' : 'Simpan Pengaturan Sistem'}
+      </button>
     </div>
   );
 }

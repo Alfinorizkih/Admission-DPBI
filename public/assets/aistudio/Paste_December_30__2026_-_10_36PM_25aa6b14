@@ -1,0 +1,1213 @@
+# MASTER PROMPT — FINALISASI ADMISSION DPBI
+
+## A. IDENTITAS DAN TUJUAN PROYEK
+
+Kembangkan dan sempurnakan aplikasi web bernama **ADMISSION DPBI**, yaitu Portal Pendaftaran dan Seleksi Duta Pelajar Berbudaya Indonesia.
+
+ADMISSION DPBI merupakan aplikasi web resmi untuk mengelola proses pendaftaran calon Duta Pelajar Berbudaya Indonesia, mulai dari pembuatan akun, pengisian formulir, pelengkapan berkas, verifikasi administrasi, proses seleksi, komunikasi panitia, sampai pengumuman hasil.
+
+Aplikasi harus terasa seperti produk digital profesional yang matang, bukan sekadar website formulir biasa.
+
+Gunakan prinsip:
+
+- Easy to Understand.
+- Easy to Navigate.
+- Difficult to Misuse.
+- Easy to Recover.
+- Secure by Design.
+- Mobile First.
+- Accessible by Default.
+
+Target pengguna adalah pelajar yang mungkin baru pertama kali mengikuti proses pendaftaran organisasi atau program seleksi. Oleh karena itu, seluruh instruksi harus sederhana, jelas, dan tidak mengasumsikan peserta sudah memahami istilah administrasi.
+
+**Jangan hanya membuat tampilan. Bangun seluruh fitur, backend, database, autentikasi, penyimpanan berkas, dashboard, CMS, validasi, notifikasi, dan integrasi sampai benar-benar berfungsi.**
+
+Sebelum mengubah proyek, audit terlebih dahulu struktur repository, teknologi yang digunakan, database, routing, autentikasi, dan fitur yang sudah tersedia. Pertahankan fitur yang masih baik dan jangan merusak data atau fungsi yang sudah berjalan.
+
+## B. IDENTITAS VISUAL RESMI
+
+### 1. Logo
+
+Wajib menggunakan logo resmi DPBI yang sudah tersedia:
+
+- Logo utama: `/assets/dpbi/dpbi-logo.png`
+- Gunakan favicon resmi DPBI.
+- Jangan menggambar ulang logo.
+- Jangan mengganti logo dengan simbol buatan AI.
+- Jangan mengubah proporsi, warna, atau komposisi logo.
+- Pastikan logo tetap terlihat jelas pada ukuran desktop dan mobile.
+
+Logo digunakan pada splash screen, navbar, login, dashboard, halaman informasi, halaman pengumuman, dan footer.
+
+### 2. Warna
+
+Gunakan identitas visual DPBI:
+
+- Ivory: `#FDFBF7`
+- Gold utama: `#D4A017`
+- Gold gelap: `#B8860B`
+- Earth brown: `#6E4F2A`
+- Dark text: `#1A1A24`
+- Putih: `#FFFFFF`
+
+Warna tambahan biru muda atau lavender hanya boleh digunakan secara sangat halus sebagai lapisan dekoratif jika tetap harmonis dengan identitas utama DPBI.
+
+Jangan membuat keseluruhan portal menjadi biru seperti aplikasi SaaS generik. Emas, ivory, putih, dan earth brown harus tetap menjadi identitas utama.
+
+### 3. Tipografi
+
+Gunakan:
+
+- Plus Jakarta Sans sebagai font utama.
+- DM Sans sebagai alternatif atau font pendukung.
+- Heading tegas dan profesional.
+- Teks deskripsi nyaman dibaca.
+- Hindari terlalu banyak jenis font dan ukuran.
+
+Ukuran dasar:
+
+- H1: 24px mobile dan 30px desktop.
+- H2: 18–22px.
+- Label: 14px.
+- Input: minimal 16px.
+- Helper text: 12–13px.
+
+### 4. Glassmorphism
+
+Gunakan glassmorphism secara elegan dan fungsional.
+
+Outer glass card:
+- Background putih transparan.
+- Opacity sekitar 65–80%.
+- Backdrop blur 16px.
+- Border putih transparan tipis.
+- Shadow lembut.
+- Radius 20–28px.
+
+Input harus menggunakan latar hampir solid agar tulisan mudah dibaca.
+
+Jangan menggunakan efek blur pada seluruh elemen. Jangan mengorbankan kontras, keterbacaan, aksesibilitas, dan performa demi efek visual.
+
+Buat floating navbar, glass card, glass toast, floating dock, dan panel navigasi dengan konsisten.
+
+### 5. Design language
+
+Gunakan desain clean, minimalist, modern, premium, dan institutional.
+
+Tampilan harus memiliki:
+- Spacing yang konsisten.
+- Ikon Lucide yang seragam.
+- Animasi transisi yang halus.
+- Bento card untuk ringkasan informasi.
+- Floating navigation.
+- Ilustrasi kegiatan DPBI yang relevan.
+- Empty state yang informatif.
+- Skeleton loading.
+- Toast notification.
+- Responsive layout.
+- Konsistensi komponen dari halaman publik sampai admin.
+
+Jangan menggunakan emoji sebagai pengganti ikon utama antarmuka.
+
+## C. SPLASH SCREEN DAN APP EXPERIENCE
+
+Buat pengalaman aplikasi dimulai dari splash screen.
+
+### 1. Splash screen
+
+Saat pengguna pertama kali membuka aplikasi:
+
+- Tampilkan logo DPBI asli di tengah.
+- Tampilkan tulisan ADMISSION DPBI.
+- Tampilkan tagline: "Your Journey Begins Here."
+- Berikan animasi logo masuk secara halus.
+- Tampilkan indikator loading minimal.
+- Gunakan background ivory dengan aksen gold.
+- Jangan tampilkan splash screen terlalu lama.
+
+Splash screen hanya ditampilkan saat inisialisasi aplikasi atau pembukaan aplikasi sesuai kebutuhan. Jangan membuat pengguna harus menunggu animasi setiap berpindah halaman.
+
+### 2. PWA
+
+Implementasikan Progressive Web App:
+
+- Manifest yang benar.
+- Ikon aplikasi resmi.
+- Theme color.
+- Install prompt yang tidak mengganggu.
+- Standalone display mode.
+- Service worker.
+- Update notification.
+- Offline fallback.
+- Responsive viewport.
+- Adaptasi untuk jendela desktop, tablet, dan smartphone.
+
+Pengguna harus dapat membuka ADMISSION DPBI langsung melalui tautan tanpa menginstal aplikasi.
+
+### 3. Animasi dan interaksi
+
+Gunakan micro-interactions:
+
+- Hover dan press state.
+- Transisi antarhalaman.
+- Active navigation pill.
+- Progress animation.
+- Check animation setelah langkah selesai.
+- Toast ketika draf tersimpan.
+- Skeleton ketika data sedang dimuat.
+- Animasi sukses setelah pengiriman formulir.
+- Animasi ringan ketika kartu muncul.
+
+Gunakan reduced-motion preference bagi pengguna yang tidak menginginkan animasi.
+
+Hindari animasi berlebihan yang membuat aplikasi lambat.
+
+## D. STRUKTUR HALAMAN PUBLIK
+
+Buat halaman berikut.
+
+### 1. Beranda `/`
+
+Beranda harus memberikan kesan profesional sejak pertama dibuka.
+
+Susunan:
+
+1. Floating navbar.
+2. Hero section.
+3. Informasi pembukaan pendaftaran.
+4. Ringkasan program.
+5. Manfaat bergabung.
+6. Persyaratan utama.
+7. Alur seleksi.
+8. Jadwal pendaftaran.
+9. Statistik peserta.
+10. Galeri kegiatan.
+11. Artikel dan berita.
+12. FAQ.
+13. Kontak dan pusat bantuan.
+14. CTA pendaftaran.
+15. Footer.
+
+Hero section:
+- Headline: "Mulai Perjalananmu, Jadilah Bagian dari Generasi Pelajar Berbudaya."
+- Deskripsi singkat tentang DPBI.
+- Tombol "Daftar Sekarang".
+- Tombol "Pelajari Program".
+- Foto kegiatan DPBI yang bisa diatur dari CMS.
+- Badge status pendaftaran: Dibuka, Segera Dibuka, atau Ditutup.
+
+Tambahkan sapaan yang ramah dan sesuai konteks, misalnya:
+
+"Selamat datang di ADMISSION DPBI!"
+
+"Setiap perjalanan besar dimulai dari satu langkah. Temukan kesempatanmu untuk berkontribusi bagi budaya Indonesia bersama DPBI."
+
+Jangan membuat klaim jumlah pendaftar atau prestasi yang belum memiliki data sumber.
+
+### 2. Halaman Tentang DPBI `/tentang`
+
+Berisi:
+- Profil DPBI.
+- Latar belakang.
+- Tujuan.
+- Visi dan misi.
+- Nilai organisasi.
+- Program unggulan.
+- Hubungan dengan SATU DPBI.
+- Informasi penyelenggara.
+
+Seluruh konten harus dapat diubah melalui CMS.
+
+### 3. Halaman Program `/program`
+
+Tampilkan program budaya unggulan:
+
+- Behind The Culture.
+- Sedapnya Warisanku.
+- Budaya Masuk Sekolah.
+
+Masing-masing memiliki:
+- Deskripsi.
+- Tujuan.
+- Sasaran.
+- Bentuk kegiatan.
+- Contoh aktivitas.
+- Foto.
+- Informasi kontribusi peserta.
+
+Konten dapat ditambah atau diubah oleh admin.
+
+### 4. Panduan pendaftaran `/panduan`
+
+Berisi:
+- Persyaratan.
+- Kriteria peserta.
+- Dokumen yang dibutuhkan.
+- Cara membuat akun.
+- Cara mengisi formulir.
+- Cara mengunggah berkas.
+- Tahapan seleksi.
+- Jadwal.
+- FAQ.
+- Unduhan panduan dan template resmi.
+
+Sediakan panduan visual dengan ilustrasi dan contoh dokumen yang benar.
+
+### 5. Jadwal `/jadwal`
+
+Buat timeline interaktif.
+
+Admin dapat mengatur:
+- Pembukaan pendaftaran.
+- Penutupan pendaftaran.
+- Verifikasi berkas.
+- Pengumuman administrasi.
+- Tahapan seleksi lanjutan.
+- Pengumuman akhir.
+- Pembekalan.
+
+Fase yang sedang aktif harus otomatis ditandai berdasarkan jadwal yang diatur admin.
+
+### 6. FAQ `/faq`
+
+Buat pencarian FAQ dan kategori pertanyaan:
+
+- Pendaftaran.
+- Akun.
+- Persyaratan.
+- Berkas.
+- Seleksi.
+- Pengumuman.
+- Program.
+- Bantuan teknis.
+
+Tambahkan rekomendasi FAQ kontekstual ketika peserta sedang mengisi formulir.
+
+### 7. Kebijakan dan legalitas
+
+Sediakan:
+- `/kebijakan-privasi`
+- `/syarat-ketentuan`
+- `/persetujuan-orang-tua` jika diperlukan untuk peserta di bawah umur.
+- `/kontak`
+- `/bantuan`
+
+Seluruh kebijakan harus dapat dikelola melalui CMS.
+
+## E. SISTEM AKUN DAN AUTENTIKASI
+
+### 1. Registrasi akun
+
+Buat halaman `/daftar-akun`.
+
+Kolom:
+- Nama lengkap.
+- Email aktif.
+- Kata sandi.
+- Konfirmasi kata sandi.
+- Persetujuan kebijakan privasi.
+- Persetujuan syarat dan ketentuan.
+
+Email harus diverifikasi menggunakan kode OTP atau tautan verifikasi dengan masa berlaku terbatas.
+
+Sediakan tombol:
+- Buat Akun.
+- Masuk.
+- Lihat Kata Sandi.
+- Kirim Ulang Verifikasi.
+
+Jangan membuat akun peserta otomatis aktif sebelum mekanisme verifikasi email selesai, kecuali admin mengatur kebijakan berbeda.
+
+### 2. Aturan kata sandi
+
+Gunakan kebijakan kata sandi yang kuat:
+
+- Minimal 12 karakter.
+- Memiliki kombinasi huruf besar, huruf kecil, dan angka.
+- Sarankan penggunaan simbol.
+- Tolak kata sandi yang terlalu umum.
+- Tolak kata sandi yang sama dengan email atau identitas pengguna.
+- Berikan indikator kekuatan kata sandi.
+- Sediakan tombol tampilkan/sembunyikan.
+- Berikan pesan kesalahan yang jelas.
+
+Kata sandi harus di-hash menggunakan Argon2id atau bcrypt dengan konfigurasi yang aman. Jangan pernah menyimpan password dalam bentuk teks biasa.
+
+Jangan tampilkan kata sandi di log, database, URL, atau notifikasi.
+
+### 3. Login
+
+Halaman `/masuk`.
+
+Fitur:
+- Email.
+- Kata sandi.
+- Ingat sesi secara aman.
+- Lupa kata sandi.
+- Verifikasi login.
+- Pesan kesalahan yang tidak membocorkan apakah sebuah email terdaftar.
+- Pembatasan percobaan login.
+- Pengelolaan sesi.
+
+### 4. Pemulihan kata sandi
+
+Halaman `/lupa-kata-sandi`.
+
+- Masukkan email.
+- Kirim tautan reset atau OTP.
+- Token sekali pakai.
+- Masa berlaku terbatas.
+- Setelah berhasil, sesi lama dapat dicabut.
+- Tampilkan notifikasi berhasil.
+
+Jangan mengirim password lama melalui email atau WhatsApp.
+
+## F. SISTEM PENDAFTARAN UTAMA
+
+Gunakan wizard bertahap yang mudah dipahami.
+
+Jangan menampilkan seluruh pertanyaan sekaligus.
+
+Buat 5 bagian formulir utama dan langkah keenam berupa review.
+
+### Langkah 1 — Konfirmasi dan identitas dasar
+
+1. Email aktif.
+2. Pernyataan kesediaan mengikuti pendaftaran DPBI Batch 2.
+3. Nama lengkap sesuai identitas.
+4. Tempat dan tanggal lahir.
+5. Usia.
+6. Jenis kelamin.
+7. NISN.
+
+### Langkah 2 — Pendidikan dan domisili
+
+8. Asal sekolah/institusi.
+9. Kelas.
+10. Provinsi domisili.
+11. Kabupaten/kota domisili.
+12. Nomor WhatsApp aktif.
+13. Alamat domisili.
+
+Gunakan dropdown provinsi dengan data resmi 38 provinsi Indonesia. Perbaiki ejaan menjadi "DI Yogyakarta", bukan "Jogyakarta".
+
+Gunakan dropdown berantai provinsi, kabupaten/kota, dan kecamatan apabila data tersedia.
+
+Jangan hanya mengandalkan pengetikan bebas jika pilihan terstruktur dapat disediakan.
+
+### Langkah 3 — Program dan motivasi
+
+14. Program budaya unggulan yang ingin dijalankan jika terpilih:
+   - Behind The Culture.
+   - Sedapnya Warisanku.
+   - Budaya Masuk Sekolah.
+
+Gunakan checkbox dan izinkan pilihan lebih dari satu jika kebijakan program memperbolehkannya.
+
+15. Program apa yang ingin dibuat jika terpilih menjadi Duta Pelajar Berbudaya Indonesia?
+
+16. Mengapa ingin bergabung menjadi bagian dari DPBI?
+
+17. Apa yang diketahui tentang Duta Pelajar Berbudaya Indonesia?
+
+Gunakan textarea dengan petunjuk penulisan yang membantu peserta menyusun jawaban.
+
+### Langkah 4 — Pengalaman dan prestasi
+
+18. Apakah memiliki pengalaman berorganisasi?
+   - Ya.
+   - Tidak.
+
+Jika Ya, tampilkan:
+- Nama organisasi.
+- Jabatan.
+- Periode.
+- Deskripsi pengalaman.
+
+19. Apakah memiliki prestasi atau penghargaan?
+   - Ya.
+   - Tidak.
+
+Jika Ya, tampilkan:
+- Nama prestasi.
+- Tingkat prestasi.
+- Tahun.
+- Penyelenggara.
+
+20. Unggah sertifikat prestasi PDF jika ada.
+
+Pertanyaan kondisional hanya muncul ketika relevan.
+
+### Langkah 5 — Kesediaan
+
+21. Apakah siap mengikuti seluruh rangkaian kegiatan, termasuk pembekalan online dan aksi lapangan selama tiga bulan?
+
+Pilihan:
+- Siap dan Sanggup.
+- Belum Tentu.
+- Tidak Siap.
+
+Jika memilih Belum Tentu atau Tidak Siap, tampilkan penjelasan bahwa jawaban tersebut dapat memengaruhi kelayakan pendaftaran sesuai kebijakan panitia.
+
+22. Persetujuan kebenaran data dan kesediaan mengikuti ketentuan DPBI.
+
+Sediakan checkbox persetujuan yang wajib dicentang.
+
+### Langkah 6 — Review Ringkasan
+
+Tampilkan seluruh isian dalam bentuk kartu ringkasan.
+
+Kelompokkan:
+- Identitas.
+- Pendidikan dan domisili.
+- Program dan motivasi.
+- Pengalaman dan prestasi.
+- Kesediaan.
+
+Setiap bagian memiliki tombol "Ubah".
+
+Tampilkan daftar pertanyaan yang belum lengkap.
+
+Tombol utama:
+- Kembali.
+- Simpan Draf.
+- Kirim Formulir.
+
+Jangan izinkan formulir dikirim jika ada pertanyaan wajib yang belum lengkap.
+
+Setelah dikirim, buat nomor registrasi unik dan tampilkan konfirmasi keberhasilan.
+
+## G. SISTEM PENYIMPANAN DRAF DAN PEMULIHAN PROGRES
+
+Ini merupakan fitur yang sangat penting.
+
+Jangan pernah menghapus semua data formulir ketika peserta:
+- Salah mengisi salah satu pertanyaan.
+- Kembali ke halaman sebelumnya.
+- Menutup browser.
+- Kehilangan koneksi.
+- Logout.
+- Mengalami error ketika mengunggah dokumen.
+- Mengalami kegagalan pengiriman formulir.
+
+Implementasikan:
+
+1. Autosave saat pengguna berhenti mengetik dalam jeda tertentu.
+2. Simpan draf ke server ketika koneksi tersedia.
+3. Gunakan penyimpanan lokal untuk pemulihan sementara.
+4. Tampilkan status "Menyimpan...", "Tersimpan", atau "Gagal menyimpan".
+5. Pulihkan isian terakhir setelah pengguna login kembali.
+6. Gunakan versi data atau timestamp agar perubahan tidak saling menimpa.
+7. Tampilkan konfirmasi jika ada perubahan yang belum tersimpan.
+8. Sediakan tombol Simpan Draf manual.
+
+Jika validasi satu kolom gagal, hanya kolom tersebut yang ditandai error. Jangan menghapus isian lain.
+
+Gunakan pesan seperti:
+
+"Sepertinya ada bagian yang perlu diperiksa. Tenang, jawaban lainnya sudah tersimpan."
+
+Untuk data sensitif dan dokumen, jangan menyimpan file pribadi secara permanen di localStorage. Gunakan penyimpanan server privat dan batasi data lokal.
+
+## H. PEMISAHAN FORMULIR DAN PELENGKAPAN BERKAS
+
+Jangan mewajibkan seluruh dokumen diunggah bersamaan dengan pengisian formulir utama.
+
+Setelah formulir utama berhasil dikirim, peserta diarahkan ke dashboard.
+
+Dashboard menampilkan:
+
+"Formulir berhasil dikirim!"
+
+"Selanjutnya, lengkapi dokumen persyaratan agar panitia dapat melakukan verifikasi pendaftaranmu."
+
+Buat checklist dokumen.
+
+Dokumen yang harus tersedia berdasarkan konfigurasi batch:
+
+1. Kartu pelajar atau surat keterangan aktif.
+2. Pas foto terbaru.
+3. Bukti membagikan poster melalui Instagram Story.
+4. Bukti membagikan poster melalui Instagram Feed.
+5. Bukti mengikuti media sosial DPBI.
+6. Sertifikat prestasi jika peserta menyatakan memiliki prestasi.
+
+Dokumen prestasi bersifat kondisional. Jangan mewajibkan peserta yang tidak memiliki prestasi mengunggah sertifikat.
+
+Setiap kartu dokumen menampilkan:
+- Nama dokumen.
+- Keterangan.
+- Format yang diperbolehkan.
+- Ukuran maksimum.
+- Status.
+- Tombol unggah.
+- Tombol ganti file.
+- Pratinjau.
+- Catatan panitia jika direvisi.
+
+Status dokumen:
+- Belum diunggah.
+- Tersimpan sebagai draf.
+- Menunggu verifikasi.
+- Valid.
+- Perlu revisi.
+
+### Pengiriman berkas
+
+Tombol "Kirim Berkas untuk Verifikasi" baru aktif jika semua dokumen wajib sudah diunggah.
+
+Setelah dikirim:
+- Kunci versi berkas yang dikirim agar tidak berubah diam-diam.
+- Buat catatan waktu pengiriman.
+- Kirim notifikasi.
+- Ubah status menjadi Menunggu Verifikasi.
+
+Jika dokumen ditolak atau diminta revisi, hanya dokumen terkait yang dibuka untuk unggah ulang.
+
+Data formulir utama tidak boleh hilang atau harus diisi ulang.
+
+## I. DASHBOARD PESERTA
+
+Halaman `/portal`.
+
+Buat dashboard personal dengan sapaan dinamis:
+
+"Halo, [Nama Peserta]!"
+
+"Selamat datang di ADMISSION DPBI. Yuk, lanjutkan perjalanan pendaftaranmu."
+
+Tampilkan:
+
+1. Nama peserta.
+2. Nomor registrasi.
+3. Foto profil jika tersedia.
+4. Status pendaftaran.
+5. Progress keseluruhan.
+6. Checklist berkas.
+7. Timeline seleksi.
+8. Notifikasi terbaru.
+9. Jadwal penting.
+10. Bantuan.
+
+### Navigasi dashboard
+
+- Beranda.
+- Formulir Saya.
+- Kelengkapan Berkas.
+- Status Pendaftaran.
+- Kartu Peserta.
+- Notifikasi.
+- Bantuan.
+- Pengaturan Akun.
+- Keluar.
+
+### Kartu peserta digital
+
+Buat tampilan kartu peserta digital yang profesional.
+
+Isi:
+- Logo DPBI.
+- Nama.
+- Nomor registrasi.
+- Batch.
+- Foto.
+- Status pendaftaran.
+
+Kartu hanya dapat digunakan sesuai status yang ditentukan panitia.
+
+Sediakan unduhan PDF jika diperlukan.
+
+Jangan menampilkan NIK, alamat lengkap, tanggal lahir lengkap, atau informasi pribadi yang tidak diperlukan pada kartu publik.
+
+### Timeline
+
+Tampilkan:
+
+Draf → Formulir Terkirim → Pelengkapan Berkas → Verifikasi → Seleksi → Pengumuman.
+
+Setiap tahapan harus memiliki:
+- Ikon.
+- Waktu pembaruan.
+- Status.
+- Penjelasan singkat.
+
+## J. PUSAT BANTUAN BERBENTUK LIVE CHAT
+
+Buat halaman `/portal/bantuan`.
+
+Jangan hanya menampilkan daftar FAQ. Buat pengalaman seperti aplikasi customer service.
+
+### Fitur live chat
+
+- Peserta dapat memulai percakapan.
+- Peserta dapat melihat balasan panitia.
+- Pesan tampil seperti percakapan aplikasi.
+- Ada waktu pengiriman.
+- Ada indikator terkirim dan dibaca.
+- Ada status menunggu balasan.
+- Ada kategori pertanyaan.
+- Ada lampiran jika diperlukan dan aman.
+- Ada riwayat percakapan.
+
+Kategori:
+- Kendala akun.
+- Kendala formulir.
+- Kendala unggah berkas.
+- Pertanyaan persyaratan.
+- Informasi seleksi.
+- Lainnya.
+
+Admin dapat:
+- Membalas.
+- Menandai selesai.
+- Mengalihkan percakapan.
+- Menambahkan catatan internal.
+- Melihat riwayat yang masih tersedia.
+
+### Kebijakan penghapusan pesan
+
+Pesan percakapan dihapus otomatis tujuh hari setelah dikirim sesuai kebijakan retensi yang diumumkan kepada pengguna.
+
+Ketentuan:
+- Tampilkan informasi masa penyimpanan pesan.
+- Terapkan penghapusan pada database dan mekanisme backup sesuai jadwal retensi.
+- Jangan menyimpan isi pesan selamanya di log.
+- Simpan metadata operasional seminimal mungkin.
+- Sediakan informasi apabila percakapan perlu diteruskan menjadi laporan resmi yang memiliki kebijakan retensi tersendiri.
+
+Buat peringatan kepada peserta agar tidak mengirimkan kata sandi, OTP, atau data pribadi yang tidak diperlukan melalui chat.
+
+## K. NOTIFIKASI
+
+Buat pusat notifikasi internal.
+
+Notifikasi dapat berupa:
+- Akun berhasil dibuat.
+- Formulir berhasil dikirim.
+- Berkas berhasil diunggah.
+- Berkas diterima.
+- Berkas perlu revisi.
+- Verifikasi selesai.
+- Jadwal seleksi.
+- Pengumuman.
+- Balasan bantuan.
+
+Sediakan:
+- Ikon lonceng.
+- Badge jumlah notifikasi belum dibaca.
+- Halaman riwayat.
+- Tandai sudah dibaca.
+- Pengaturan preferensi notifikasi.
+
+Email dapat digunakan untuk notifikasi penting. Jangan mengirimkan dokumen sensitif sebagai lampiran email.
+
+## L. SISTEM VERIFIKASI DAN SELEKSI
+
+Buat tahapan yang terpisah:
+
+1. Pemeriksaan kelengkapan.
+2. Verifikasi dokumen.
+3. Seleksi administrasi.
+4. Seleksi lanjutan.
+5. Penetapan hasil.
+
+Setiap tahap memiliki aturan status yang dapat dikonfigurasi admin.
+
+Panitia harus dapat:
+- Membuka profil peserta.
+- Memeriksa data.
+- Melihat dokumen privat.
+- Memberikan catatan.
+- Meminta revisi.
+- Menyetujui dokumen.
+- Mencatat hasil seleksi.
+- Mengubah status sesuai hak akses.
+
+Setiap keputusan harus tercatat dalam audit log.
+
+Jangan melakukan penolakan permanen otomatis hanya karena sistem mendeteksi kemungkinan duplikasi. Sistem hanya memberi peringatan untuk pemeriksaan manusia.
+
+## M. HALAMAN HASIL SELEKSI
+
+Halaman `/hasil-seleksi`.
+
+Buat pencarian hasil yang aman.
+
+Peserta harus login untuk melihat hasil pribadi. Jika tersedia fitur pengecekan publik, gunakan nomor registrasi dan kode verifikasi tanpa membocorkan data pribadi.
+
+Tampilkan:
+- Status hasil.
+- Nama peserta secara terbatas.
+- Nomor registrasi.
+- Batch.
+- Waktu pengumuman.
+- Pesan resmi panitia.
+- Unduhan surat hasil jika tersedia.
+
+Buat desain:
+- SELAMAT! untuk peserta yang dinyatakan lulus.
+- TERIMA KASIH untuk peserta yang belum dinyatakan lulus.
+
+Jangan menampilkan rincian nilai jika panitia belum menetapkan kebijakan publikasi nilai.
+
+## N. KONSOL ADMIN DAN PANITIA
+
+Halaman `/admin`.
+
+Dashboard admin menggunakan tampilan glassmorphism yang konsisten, tetapi tetap mengutamakan efisiensi kerja.
+
+### Navigasi admin
+
+1. Dashboard.
+2. Pendaftaran.
+3. Verifikasi.
+4. Seleksi.
+5. Komunikasi.
+6. Website CMS.
+7. Laporan.
+8. Sistem.
+
+### Dashboard
+
+Tampilkan KPI:
+- Total pendaftar.
+- Formulir terkirim.
+- Berkas belum lengkap.
+- Menunggu verifikasi.
+- Perlu revisi.
+- Terverifikasi.
+- Peserta dalam seleksi.
+
+Tampilkan grafik pendaftaran berdasarkan waktu, provinsi, dan status.
+
+### Manajemen pendaftar
+
+Tabel:
+- Nomor registrasi.
+- Nama.
+- Email.
+- Provinsi.
+- Sekolah.
+- Batch.
+- Status formulir.
+- Status berkas.
+- Status seleksi.
+- Aksi.
+
+Fitur:
+- Search.
+- Filter.
+- Sorting.
+- Pagination.
+- Bulk action sesuai izin.
+- Ekspor data.
+- Riwayat perubahan.
+
+### Halaman detail peserta
+
+Lebih baik gunakan halaman detail tersendiri daripada modal yang berpotensi keluar layar.
+
+Halaman detail memiliki:
+- Header peserta.
+- Identitas.
+- Data formulir.
+- Dokumen.
+- Riwayat status.
+- Catatan internal.
+- Keputusan verifikasi.
+- Riwayat komunikasi.
+
+Tampilan dokumen harus mendukung PDF dan gambar.
+
+Pastikan semua halaman menyesuaikan ukuran laptop, desktop, tablet, dan ponsel.
+
+### Verifikasi dokumen
+
+Setiap dokumen memiliki tombol:
+- Valid.
+- Perlu revisi.
+
+Jika revisi:
+- Wajib isi alasan.
+- Kirim notifikasi.
+- Buka akses unggah ulang pada dokumen terkait.
+- Simpan riwayat versi.
+
+Sediakan template catatan:
+- Foto tidak jelas.
+- Dokumen terpotong.
+- Format tidak sesuai.
+- Informasi tidak terbaca.
+- Dokumen tidak sesuai persyaratan.
+
+### Penilaian
+
+Buat modul penilaian terpisah dengan:
+- Kriteria.
+- Bobot.
+- Skor.
+- Catatan penilai.
+- Status penilaian.
+- Riwayat perubahan.
+
+Hanya role yang berwenang yang boleh melihat atau mengubah penilaian.
+
+## O. CMS DAN MEDIA LIBRARY
+
+CMS harus memungkinkan admin mengubah konten tanpa mengedit kode.
+
+### Menu CMS
+
+- Hero.
+- Informasi batch.
+- Jadwal.
+- Persyaratan.
+- Program.
+- FAQ.
+- Artikel.
+- Berita.
+- Galeri.
+- Statistik.
+- Testimoni.
+- Footer.
+- Identitas website.
+- Kebijakan privasi.
+- Syarat dan ketentuan.
+
+### Media Library
+
+Fitur:
+- Unggah gambar.
+- Unggah PDF.
+- Kategori.
+- Pencarian.
+- Preview.
+- Edit metadata.
+- Alt text.
+- Pengaturan urutan.
+- Deteksi lokasi penggunaan aset.
+- Hapus dengan pemeriksaan penggunaan aset.
+
+Foto hero, galeri, foto program, ilustrasi, dan gambar artikel harus dapat diganti melalui CMS.
+
+Gunakan foto kegiatan DPBI yang sah dan relevan. Jangan membuat dokumentasi kegiatan palsu seolah-olah merupakan kegiatan nyata DPBI.
+
+## P. ROLE DAN HAK AKSES
+
+Terapkan RBAC yang ketat.
+
+Role yang disarankan:
+
+1. Super Admin.
+2. Admin Sistem.
+3. Admin Pendaftaran.
+4. Verifikator.
+5. Penilai.
+6. Admin Komunikasi.
+7. Admin Konten.
+8. Admin Laporan.
+9. Viewer/Auditor.
+
+Setiap role memiliki izin granular.
+
+Contoh:
+- Verifikator dapat memeriksa dokumen, tetapi tidak mengubah pengaturan sistem.
+- Penilai dapat mengisi penilaian, tetapi tidak mengakses kata sandi peserta.
+- Admin Konten dapat mengelola artikel dan galeri, tetapi tidak dapat melihat dokumen pribadi peserta.
+- Admin Komunikasi dapat membalas bantuan, tetapi tidak dapat mengekspor data identitas massal.
+- Super Admin dapat mengelola seluruh sistem.
+
+Sediakan manajemen akun staf, status akun, reset akses, dan riwayat aktivitas.
+
+## Q. INTEGRASI SATU DPBI
+
+ADMISSION DPBI harus terintegrasi dengan SATU DPBI.
+
+Gunakan adapter server-side dan API key yang hanya disimpan dalam environment variable atau secrets server.
+
+Variabel:
+`SATU_DPBI_API_KEY`
+
+Jangan pernah menaruh API key pada frontend, JavaScript publik, HTML, atau repository.
+
+Fitur integrasi:
+- Status koneksi.
+- Pengaturan endpoint.
+- Sinkronisasi batch.
+- Sinkronisasi peserta yang sudah disetujui.
+- Mapping data.
+- Log sinkronisasi.
+- Percobaan ulang ketika gagal.
+- Deteksi data ganda.
+- Penanganan konflik.
+- Status berhasil atau gagal.
+
+Gunakan idempotency key agar percobaan sinkronisasi ulang tidak menciptakan data ganda.
+
+Jika integrasi tidak aktif, ADMISSION DPBI tetap dapat berjalan secara mandiri menggunakan database lokalnya.
+
+Tampilkan status integrasi secara transparan.
+
+## R. KEAMANAN DAN PERLINDUNGAN DATA
+
+Data peserta merupakan data pribadi. Sebagian peserta dapat berusia di bawah 18 tahun. Terapkan perlindungan tambahan.
+
+Wajib:
+- HTTPS.
+- Password hashing.
+- CSRF protection.
+- XSS protection.
+- SQL injection prevention.
+- Rate limiting.
+- Secure session cookies.
+- Pembatasan percobaan login.
+- Verifikasi email.
+- Validasi server-side.
+- Audit log.
+- Backup database.
+- Pembatasan akses dokumen.
+- Pemeriksaan tipe dan ukuran file.
+- Nama file penyimpanan yang tidak dapat ditebak.
+- Pemindaian file berbahaya jika infrastruktur mendukung.
+
+Dokumen peserta harus disimpan secara privat. Jangan menyimpan dokumen pribadi di folder publik yang bisa diakses hanya dengan menebak URL.
+
+Gunakan URL akses sementara atau mekanisme download yang memverifikasi izin pengguna.
+
+Kumpulkan hanya data yang benar-benar dibutuhkan untuk seleksi. Hindari meminta identitas atau alamat sangat rinci apabila tidak memiliki tujuan yang jelas.
+
+Untuk peserta di bawah umur:
+- Sediakan mekanisme persetujuan orang tua/wali apabila dibutuhkan.
+- Jelaskan tujuan pengumpulan data.
+- Jelaskan siapa yang dapat mengakses data.
+- Jelaskan jangka waktu penyimpanan.
+- Sediakan mekanisme permintaan koreksi data.
+- Jangan mempublikasikan dokumen identitas atau foto peserta tanpa dasar persetujuan yang sesuai.
+
+## S. FORM VALIDATION DAN ANTI-DUPLIKASI
+
+Validasi secara real-time dan server-side.
+
+Contoh:
+- Email harus valid.
+- WhatsApp memiliki format yang benar.
+- NISN harus mengikuti format yang ditentukan.
+- Usia harus konsisten dengan tanggal lahir.
+- Nama tidak boleh kosong.
+- File harus sesuai format.
+- Dokumen wajib tidak boleh terlewat.
+
+Deteksi kemungkinan pendaftaran ganda berdasarkan:
+- Email.
+- NISN.
+- Kombinasi nama dan tanggal lahir.
+
+Tampilkan peringatan yang membantu admin memeriksa kemungkinan duplikasi. Jangan otomatis menghapus atau menolak peserta tanpa pemeriksaan.
+
+## T. OFFLINE DAN KONEKSI TIDAK STABIL
+
+Implementasikan pemulihan koneksi:
+
+- Indikator status online/offline.
+- Autosave.
+- Retry pengiriman.
+- Sinkronisasi setelah koneksi kembali.
+- Pencegahan pengiriman ganda.
+- Penanganan konflik versi.
+
+Draf non-sensitif dapat disimpan sementara secara lokal. Berkas identitas dan dokumen sensitif tidak boleh disimpan tanpa perlindungan di browser.
+
+Jika koneksi terputus saat mengirim, jangan menghapus isian atau menganggap pengiriman berhasil sebelum server mengonfirmasi.
+
+## U. ANTREAN DAN PERFORMA
+
+Sediakan perlindungan terhadap lonjakan pendaftar.
+
+Fitur:
+- Rate limiting.
+- Queue untuk proses berat.
+- Pembatasan request.
+- Caching.
+- Optimasi gambar.
+- Pagination server-side.
+- Database indexing.
+- Background job.
+- Monitoring kesehatan sistem.
+
+Virtual waiting room boleh digunakan jika diperlukan berdasarkan kapasitas server. Jangan menampilkan estimasi antrean palsu. Jika digunakan, estimasi harus berdasarkan data antrean aktual.
+
+## V. RESPONSIVE DAN AKSESIBILITAS
+
+Desktop:
+- Floating navbar.
+- Sidebar tahapan pendaftaran.
+- Form card utama.
+- Area informasi pendukung.
+
+Mobile:
+- Sticky stepper.
+- Form card bertumpuk.
+- Bottom action dock.
+- Tombol mudah dijangkau.
+- Input minimal 16px.
+- Tidak ada horizontal overflow.
+
+Tablet:
+- Gunakan layout dua kolom jika ruang memungkinkan.
+- Ubah menjadi satu kolom jika ruang sempit.
+
+Aksesibilitas:
+- Navigasi keyboard.
+- Label input yang benar.
+- Focus indicator.
+- Kontras warna memadai.
+- Alt text.
+- Ukuran teks dapat diatur.
+- Dukungan screen reader.
+- Reduced motion.
+- Pesan error yang dapat dibaca teknologi bantu.
+
+## W. FITUR TAMBAHAN YANG DIREKOMENDASIKAN
+
+1. **Application Checklist:** checklist seluruh persyaratan peserta.
+2. **Smart Guidance:** panduan otomatis berdasarkan langkah yang sedang dikerjakan.
+3. **Live Form Preview:** preview ringkasan biodata.
+4. **Document Preview:** preview gambar dan PDF sebelum pengiriman.
+5. **Application Activity:** riwayat aktivitas peserta.
+6. **Change Request:** permohonan koreksi data setelah formulir dikunci.
+7. **Notification Inbox:** pusat informasi resmi.
+8. **Batch Management:** pengaturan batch dan formulir berbeda per batch.
+9. **Form Builder:** admin dapat mengatur pertanyaan, tipe, wajib/opsional, dan kondisi tampil.
+10. **Announcement Center:** pengumuman resmi yang dapat ditargetkan berdasarkan batch dan status.
+11. **PDF Generator:** bukti pendaftaran dan surat hasil.
+12. **Analytics:** statistik pendaftaran dan kelengkapan berkas.
+13. **Scheduled Publishing:** konten dan pengumuman dapat dijadwalkan.
+14. **Data Export:** ekspor Excel/CSV sesuai izin.
+15. **Backup & Restore:** pencadangan dan pemulihan database.
+
+## X. DESAIN INTERAKSI DAN MICROCOPY
+
+Gunakan bahasa Indonesia yang sederhana, ramah, dan profesional.
+
+Contoh:
+
+Sapaan:
+"Halo, selamat datang di ADMISSION DPBI!"
+
+Saat formulir dimulai:
+"Yuk, mulai lengkapi data dirimu. Isi dengan teliti agar proses pendaftaran berjalan lancar."
+
+Saat autosave:
+"Jawabanmu sudah tersimpan."
+
+Saat ada kesalahan:
+"Bagian ini masih perlu diperiksa. Silakan perbaiki sebelum melanjutkan."
+
+Saat koneksi terputus:
+"Koneksi internet sedang tidak stabil. Progres yang sudah tersimpan tetap aman."
+
+Saat formulir berhasil dikirim:
+"Formulirmu berhasil dikirim! Satu langkah sudah selesai. Selanjutnya, lengkapi berkas persyaratan melalui dashboard."
+
+Saat berkas diminta revisi:
+"Ada beberapa dokumen yang perlu diperbaiki. Kamu tidak perlu mengisi ulang formulir. Cukup perbarui dokumen yang ditandai."
+
+Saat verifikasi selesai:
+"Seluruh dokumenmu telah diperiksa. Pantau dashboard untuk mengetahui tahapan berikutnya."
+
+Jangan menggunakan bahasa yang terlalu birokratis, menghakimi, atau membuat peserta merasa bersalah ketika terjadi kesalahan.
+
+## Y. DATABASE DAN ARSITEKTUR
+
+Pastikan skema database memisahkan entitas:
+
+- users.
+- participant_profiles.
+- applications.
+- application_answers.
+- form_templates.
+- form_questions.
+- application_documents.
+- document_versions.
+- verification_records.
+- selection_stages.
+- assessment_scores.
+- notifications.
+- support_conversations.
+- support_messages.
+- staff_users.
+- roles.
+- permissions.
+- audit_logs.
+- media_assets.
+- cms_pages.
+- articles.
+- galleries.
+- batches.
+- integration_logs.
+- system_settings.
+
+Gunakan foreign key, indeks, constraint, transaksi, dan migrasi database.
+
+Setiap peserta harus memiliki relasi yang jelas antara akun, formulir, berkas, dan batch.
+
+Satu akun tidak boleh menciptakan aplikasi ganda untuk batch yang sama tanpa kebijakan khusus.
+
+## Z. KRITERIA SELESAI DAN PENGUJIAN
+
+Jangan menyatakan proyek selesai hanya karena halaman berhasil dibuka.
+
+Lakukan pengujian:
+
+1. Membuat akun.
+2. Verifikasi email.
+3. Login.
+4. Mengisi formulir.
+5. Autosave.
+6. Menutup browser dan melanjutkan formulir.
+7. Menguji validasi input.
+8. Mengirim formulir.
+9. Mendapatkan nomor registrasi.
+10. Mengunggah berkas.
+11. Mengirim berkas.
+12. Verifikasi admin.
+13. Meminta revisi.
+14. Mengunggah ulang satu dokumen.
+15. Memastikan data lain tetap utuh.
+16. Mengirim notifikasi.
+17. Menguji pusat bantuan.
+18. Menguji pengumuman.
+19. Menguji role dan permission.
+20. Menguji integrasi SATU DPBI.
+21. Menguji backup dan restore.
+22. Menguji tampilan desktop, tablet, dan mobile.
+23. Menguji keamanan endpoint.
+24. Menguji kondisi koneksi terputus.
+
+Pastikan tidak ada:
+- Tombol palsu.
+- Link rusak.
+- Halaman kosong.
+- Data dummy yang dianggap data asli.
+- Menu yang tidak berfungsi.
+- Status yang tidak sinkron.
+- Kebocoran dokumen.
+- Password dalam bentuk teks biasa.
+- Pengiriman formulir ganda.
+- Hilangnya draf ketika terjadi kesalahan.
+
+## HASIL AKHIR YANG DIHARAPKAN
+
+ADMISSION DPBI harus menjadi portal pendaftaran dan seleksi yang benar-benar berfungsi, profesional, mudah dipahami, responsif, aman, dan memberikan kesan aplikasi digital premium.
+
+Portal harus memiliki identitas DPBI yang kuat, pengalaman pengguna yang menyenangkan, proses pendaftaran yang tidak membingungkan, penyimpanan progres yang andal, dan pengelolaan administrasi yang efisien.
+
+Jangan mengurangi fitur penting demi mengejar tampilan.
+
+Jangan membuat semua halaman dalam satu komponen besar yang sulit dirawat.
+
+Jangan mengubah struktur database produksi tanpa migrasi dan backup.
+
+Jangan mengklaim fitur telah selesai jika belum diuji.
+
+**Prioritas akhir: pengalaman peserta yang sangat mudah, data yang aman, sistem yang dapat diandalkan, dan administrasi panitia yang terstruktur.**

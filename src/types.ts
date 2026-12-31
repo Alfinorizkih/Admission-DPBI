@@ -302,3 +302,103 @@ export interface CmsArticle {
   createdAt: string;
   updatedAt: string;
 }
+
+export interface FeaturedProgramItem {
+  id: number;
+  slug: string;
+  title: string;
+  tagline: string;
+  description: string;
+  objectives: string;
+  targetAudience: string;
+  activityFormat: string;
+  sampleActivities: string[];
+  contributionInfo: string;
+  coverUrl: string | null;
+  coverMediaId: number | null;
+  isActive: boolean;
+  sortOrder: number;
+}
+
+export interface TestimonialItem {
+  id: number;
+  personName: string;
+  roleOrBatch: string;
+  province: string;
+  quote: string;
+  avatarUrl: string | null;
+  isPublished: boolean;
+  sortOrder: number;
+}
+
+export interface DocumentVersionItem {
+  id: number;
+  registrationId: number;
+  requirementId: number;
+  versionNumber: number;
+  originalFilename: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  verificationStatus: string;
+  revisionNote: string | null;
+  uploadedAt: string;
+}
+
+export interface SupportConversation {
+  id: number;
+  userId: number;
+  registrationId: number | null;
+  registrationNumber?: string | null;
+  participantName?: string;
+  participantEmail?: string;
+  category: string;
+  subject: string;
+  status: 'menunggu_balasan' | 'dibalas' | 'selesai' | 'dialihkan';
+  assignedStaffId: number | null;
+  assignedStaffName?: string | null;
+  internalNote: string | null;
+  lastMessageAt: string;
+  createdAt: string;
+  unreadCount?: number;
+}
+
+export interface SupportMessage {
+  id: number;
+  conversationId: number;
+  senderType: 'participant' | 'admin';
+  senderUserId: number;
+  senderName: string;
+  messageText: string;
+  attachmentFilename: string | null;
+  attachmentMime: string | null;
+  attachmentSizeBytes: number | null;
+  isRead: boolean;
+  readAt: string | null;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface ChangeRequestItem {
+  id: number;
+  registrationId: number;
+  registrationNumber?: string;
+  participantName?: string;
+  fieldKey: string;
+  currentValue: string;
+  requestedValue: string;
+  reason: string;
+  status: 'menunggu' | 'disetujui' | 'ditolak';
+  adminNote: string | null;
+  reviewedBy: number | null;
+  reviewedAt: string | null;
+  createdAt: string;
+}
+
+export interface DuplicateWarning {
+  matchType: 'email' | 'nisn' | 'name_birthdate';
+  otherRegistrationId: number;
+  otherRegistrationNumber: string;
+  otherFullName: string;
+  reason: string;
+}
+

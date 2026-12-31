@@ -185,3 +185,59 @@ export function buildAdminReportPdf(title: string, columns: string[], rows: stri
     doc.end();
   });
 }
+
+export function buildParticipantCardPdf(params: {
+  fullName: string;
+  registrationNumber: string;
+  batchName: string;
+  programName: string;
+  province: string;
+  schoolOrInstitution: string;
+  statusLabel: string;
+  photoBuffer?: Buffer | null;
+}): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ size: [420, 270], margin: 22 });
+    const chunks: Buffer[] = [];
+    doc.on('data', (c: Buffer) => chunks.push(c));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+
+    doc.rect(0, 0, 420, 270).fill('#FDFBF7');
+    doc.rect(0, 0, 420, 62).fill('#1A1A24');
+    doc.rect(0, 62, 420, 4).fill('#D4A017');
+
+    doc.fillColor('#F5D98F').fontSize(8.5).font('Helvetica-Bold').text('ADMISSION DPBI · KARTU PESERTA RESMI', 22, 18);
+    doc.fillColor('#FFFFFF').fontSize(12).font('Helvetica-Bold').text(params.programName.slice(0, 48), 22, 33);
+
+    if (params.photoBuffer) {
+      try {
+        doc.image(params.photoBuffer, 22, 84, { fit: [78, 96] });
+      } catch {
+        doc.roundedRect(22, 84, 78, 96, 6).strokeColor('#D4A017').stroke();
+      }
+    } else {
+      doc.roundedRect(22, 84, 78, 96, 6).fill('#FDF5E6').strokeColor('#D4A017').stroke();
+      doc.fillColor('#6E4F2A').fontSize(8).font('Helvetica-Bold').text('PAS FOTO', 38, 128);
+    }
+
+    const left = 116;
+    doc.fillColor('#6E4F2A').fontSize(8).font('Helvetica-Bold').text('NOMOR REGISTRASI', left, 84);
+    doc.fillColor('#1A1A24').fontSize(13).font('Helvetica-Bold').text(params.registrationNumber, left, 96);
+
+    doc.fillColor('#636675').fontSize(8).font('Helvetica').text('NAMA PESERTA', left, 118);
+    doc.fillColor('#1A1A24').fontSize(11).font('Helvetica-Bold').text(params.fullName, left, 129, { width: 280 });
+
+    doc.fillColor('#636675').fontSize(8).font('Helvetica').text('BATCH & STATUS', left, 150);
+    doc.fillColor('#1A1A24').fontSize(9.5).font('Helvetica-Bold').text(`${params.batchName} · ${params.statusLabel}`, left, 161, { width: 280 });
+
+    doc.fillColor('#636675').fontSize(8).font('Helvetica').text('ASAL PROVINSI / SEKOLAH', left, 182);
+    doc.fillColor('#4B4E5C').fontSize(8.5).font('Helvetica').text(`${params.province} · ${params.schoolOrInstitution}`, left, 193, { width: 280 });
+
+    doc.moveTo(22, 226).lineTo(398, 226).strokeColor('#E4E6EC').stroke();
+    doc.fillColor('#636675').fontSize(7.5).font('Helvetica').text('Kartu ini diterbitkan secara resmi oleh ADMISSION DPBI. Data sensitif dilindungi dan tidak ditampilkan pada kartu.', 22, 236, { width: 376 });
+
+    doc.end();
+  });
+}
+

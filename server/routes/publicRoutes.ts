@@ -9,17 +9,28 @@ import {
   signSessionToken,
   writeAuditLog,
 } from '../auth';
+import { dispatchEmailNotification, isSatuApiConfigured } from '../satuAdapter';
 import {
   calculateAccumulatedResult,
   formatRegistrationNumber,
   requiresGuardianConsent,
   sanitizePublicResultBreakdown,
   validateDynamicFormAnswers,
+  validatePasswordStrength,
 } from '../../src/lib/selectionEngine';
 import { triggerParticipantNotification } from '../notifications';
 import type { FormFieldConfig, ResultVisibilityPolicy } from '../../src/types';
 
 export const publicRouter = express.Router();
+
+function getSetting(key: string, fallback = ''): string {
+  const row = db.prepare('SELECT setting_value FROM system_settings WHERE setting_key = ?').get(key) as { setting_value: string } | undefined;
+  return row ? row.setting_value : fallback;
+}
+
+function generateSixDigitOtp(): string {
+  return String(crypto.randomInt(100000, 999999));
+}
 
 function parseProgramRow(row: any) {
   if (!row) return null;
@@ -47,6 +58,25 @@ function parseProgramRow(row: any) {
     publishScoresDetail: JSON.parse(row.publish_scores_json || '{}'),
   };
 }
+
+publicRouter.get('/session-status', (req, res) => {
+  const payload = extractAuthFromRequest(req, 'participant');
+  if (!payload) {
+    return res.json({ authenticated: false, unreadNotificationsCount: 0 });
+  }
+  const user = db.prepare('SELECT id, token_version FROM users WHERE id = ?').get(payload.userId) as
+    | { id: number; token_version: number }
+    | undefined;
+  if (!user || (payload.tokenVersion !== undefined && user.token_version !== payload.tokenVersion)) {
+    return res.json({ authenticated: false, unreadNotificationsCount: 0 });
+  }
+  const unread = (
+    db.prepare("SELECT COUNT(*) as cnt FROM notifications WHERE user_id = ? AND channel = 'in_app' AND read_at IS NULL").get(user.id) as {
+      cnt: number;
+    }
+  ).cnt;
+  return res.json({ authenticated: true, unreadNotificationsCount: unread });
+});
 
 publicRouter.get('/overview', (_req, res) => {
   const programs = db
@@ -91,9 +121,22 @@ publicRouter.get('/overview', (_req, res) => {
   const activeProg = programs.find((p) => p?.status === 'dibuka') || programs[0] || null;
   let stages: unknown[] = [];
   if (activeProg) {
-    stages = db
-      .prepare('SELECT stage_key, title, description, schedule_start, schedule_end, instructions, scoring_mode, weight_percent FROM selection_stages WHERE program_id = ?')
-      .all(activeProg.id);
+    stages = (
+      db
+        .prepare('SELECT id, program_id, stage_key, title, description, schedule_start, schedule_end, instructions, scoring_mode, weight_percent FROM selection_stages WHERE program_id = ?')
+        .all(activeProg.id) as any[]
+    ).map((s) => ({
+      id: s.id,
+      programId: s.program_id,
+      stageKey: s.stage_key,
+      title: s.title,
+      description: s.description,
+      scheduleStart: s.schedule_start,
+      scheduleEnd: s.schedule_end,
+      instructions: s.instructions,
+      scoringMode: s.scoring_mode,
+      weightPercent: s.weight_percent,
+    }));
   }
 
   const identityRow = db.prepare('SELECT * FROM site_identity WHERE id = 1').get() as any;
@@ -186,6 +229,48 @@ publicRouter.get('/overview', (_req, res) => {
     publishAt: a.publish_at,
   }));
 
+  const featuredPrograms = (
+    db
+      .prepare(`
+        SELECT fp.*, m.file_url as cover_url
+        FROM featured_programs fp
+        LEFT JOIN media_library m ON m.id = fp.cover_media_id
+        WHERE fp.is_active = 1
+        ORDER BY fp.sort_order ASC, fp.id ASC
+      `)
+      .all() as any[]
+  ).map((fp) => ({
+    id: fp.id,
+    slug: fp.slug,
+    title: fp.title,
+    tagline: fp.tagline,
+    description: fp.description,
+    objectives: fp.objectives,
+    targetAudience: fp.target_audience,
+    activityFormat: fp.activity_format,
+    sampleActivities: JSON.parse(fp.sample_activities_json || '[]'),
+    contributionInfo: fp.contribution_info,
+    coverMediaId: fp.cover_media_id,
+    coverUrl: fp.cover_url,
+    isActive: Boolean(fp.is_active),
+    sortOrder: fp.sort_order,
+  }));
+
+  const testimonials = (
+    db
+      .prepare('SELECT * FROM testimonials WHERE is_published = 1 ORDER BY sort_order ASC, id ASC')
+      .all() as any[]
+  ).map((t) => ({
+    id: t.id,
+    personName: t.person_name,
+    roleOrBatch: t.role_or_batch,
+    province: t.province,
+    quote: t.quote,
+    avatarUrl: t.avatar_url,
+    isPublished: true,
+    sortOrder: t.sort_order,
+  }));
+
   res.json({
     programs,
     activeProgram: activeProg,
@@ -195,6 +280,12 @@ publicRouter.get('/overview', (_req, res) => {
     galleryAlbums,
     articles,
     announcements,
+    featuredPrograms,
+    testimonials,
+    systemSettings: {
+      requireEmailVerification: getSetting('require_email_verification', '1') === '1',
+      chatRetentionDays: Number(getSetting('chat_retention_days', '7')) || 7,
+    },
     publicStats: {
       totalApplicants: statsRow.total_applicants,
       verifiedApplicants: statsRow.verified_applicants || 0,
@@ -205,7 +296,7 @@ publicRouter.get('/overview', (_req, res) => {
   });
 });
 
-// Autosave registration draft before final Phase A submit
+// Autosave registration draft before final Phase A submit (with conflict detection)
 publicRouter.get('/register/draft/:draftToken', (req, res) => {
   const row = db.prepare('SELECT * FROM registration_drafts WHERE draft_token = ?').get(String(req.params.draftToken)) as any;
   if (!row) return res.status(404).json({ error: 'Draft pendaftaran tidak ditemukan.' });
@@ -222,8 +313,19 @@ publicRouter.get('/register/draft/:draftToken', (req, res) => {
 });
 
 publicRouter.post('/register/draft', (req, res) => {
-  const { draftToken, programSlug, stepNumber, answers, guardianName, guardianPhone, guardianConsentAccepted } = req.body || {};
+  const { draftToken, programSlug, stepNumber, answers, guardianName, guardianPhone, guardianConsentAccepted, expectedUpdatedAt } = req.body || {};
   const token = String(draftToken || crypto.randomBytes(12).toString('hex')).replace(/[^a-zA-Z0-9_-]/g, '');
+
+  if (draftToken && expectedUpdatedAt) {
+    const cur = db.prepare('SELECT updated_at FROM registration_drafts WHERE draft_token = ?').get(token) as { updated_at: string } | undefined;
+    if (cur && cur.updated_at > String(expectedUpdatedAt)) {
+      return res.status(409).json({
+        error: 'Terdapat versi draf yang lebih baru tersimpan di perangkat/tab lain.',
+        serverUpdatedAt: cur.updated_at,
+      });
+    }
+  }
+
   db.prepare(`
     INSERT INTO registration_drafts (draft_token, program_slug, step_number, answers_json, guardian_name, guardian_phone, guardian_consent_accepted, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
@@ -244,7 +346,8 @@ publicRouter.post('/register/draft', (req, res) => {
     String(guardianPhone || ''),
     guardianConsentAccepted ? 1 : 0
   );
-  res.json({ ok: true, draftToken: token, savedAt: new Date().toISOString() });
+  const row = db.prepare('SELECT updated_at FROM registration_drafts WHERE draft_token = ?').get(token) as { updated_at: string };
+  res.json({ ok: true, draftToken: token, updatedAt: row.updated_at, savedAt: new Date().toISOString() });
 });
 
 // Public Help / Aspirations submission
@@ -266,12 +369,233 @@ publicRouter.post('/aspirations', rateLimit('aspirations', 15, 10 * 60 * 1000), 
   res.status(201).json({ id: Number(ins.lastInsertRowid), ok: true });
 });
 
+// Account Auth: Register with 12-char strong password + Email OTP Verification
+publicRouter.post('/auth/register', rateLimit('auth_register', 15, 10 * 60 * 1000), async (req, res) => {
+  const { fullName, email, password, confirmPassword } = req.body || {};
+  const nameClean = String(fullName || '').trim();
+  const emailClean = String(email || '').trim().toLowerCase();
+  const pass = String(password || '');
+
+  if (!nameClean || !emailClean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailClean)) {
+    return res.status(400).json({ error: 'Nama lengkap dan alamat email yang valid wajib diisi.' });
+  }
+  if (confirmPassword !== undefined && pass !== String(confirmPassword)) {
+    return res.status(400).json({ error: 'Konfirmasi kata sandi tidak cocok.' });
+  }
+  const strength = validatePasswordStrength(pass, { email: emailClean, fullName: nameClean });
+  if (!strength.valid) {
+    return res.status(400).json({ error: strength.errors[0], passwordErrors: strength.errors });
+  }
+
+  const existing = db.prepare('SELECT id, user_type, email_verified_at FROM users WHERE LOWER(email) = ?').get(emailClean) as any;
+  if (existing && existing.email_verified_at) {
+    return res.status(409).json({ error: 'Email tersebut sudah terdaftar. Silakan masuk menggunakan akun Anda.' });
+  }
+  if (existing && existing.user_type === 'staff') {
+    return res.status(409).json({ error: 'Email tersebut terdaftar sebagai akun panitia.' });
+  }
+
+  const passHash = hashPasswordSync(pass);
+  const requireVerify = getSetting('require_email_verification', '1') === '1';
+
+  let userId: number;
+  if (existing) {
+    userId = existing.id;
+    db.prepare('UPDATE users SET full_name = ?, password_hash = ? WHERE id = ?').run(nameClean, passHash, userId);
+  } else {
+    const ins = db
+      .prepare(`
+        INSERT INTO users (email, password_hash, full_name, user_type, email_verified_at, token_version)
+        VALUES (?, ?, ?, 'participant', ${requireVerify ? 'NULL' : "datetime('now')"}, 1)
+      `)
+      .run(emailClean, passHash, nameClean);
+    userId = Number(ins.lastInsertRowid);
+  }
+
+  if (!requireVerify) {
+    const token = signSessionToken({ userId, userType: 'participant', tokenVersion: 1 });
+    setSessionCookie(req, res, token, 'participant');
+    return res.status(201).json({ ok: true, requiresVerification: false, token, email: emailClean, fullName: nameClean });
+  }
+
+  const otp = generateSixDigitOtp();
+  const otpHash = hashPasswordSync(otp);
+  db.prepare(`
+    INSERT INTO email_verifications (user_id, email, otp_hash, expires_at)
+    VALUES (?, ?, ?, datetime('now', '+15 minutes'))
+  `).run(userId, emailClean, otpHash);
+
+  await dispatchEmailNotification({
+    to: emailClean,
+    subject: '[ADMISSION DPBI] Kode Verifikasi Akun Anda',
+    bodyText: `Halo ${nameClean},\n\nKode OTP verifikasi akun ADMISSION DPBI Anda adalah: ${otp}\nKode ini berlaku selama 15 menit dan tidak untuk dibagikan kepada siapa pun.`,
+    templateKey: 'email_otp_verification',
+  });
+
+  return res.status(201).json({
+    ok: true,
+    requiresVerification: true,
+    email: emailClean,
+    fullName: nameClean,
+    // Preview fallback only surfaced when no live SMTP/SATU email provider is configured
+    previewOtp: !isSatuApiConfigured() ? otp : undefined,
+  });
+});
+
+publicRouter.post('/auth/verify-email', rateLimit('auth_verify_otp', 20, 10 * 60 * 1000), (req, res) => {
+  const { email, otp } = req.body || {};
+  const emailClean = String(email || '').trim().toLowerCase();
+  const otpClean = String(otp || '').trim();
+  if (!emailClean || !/^\d{6}$/.test(otpClean)) {
+    return res.status(400).json({ error: 'Masukkan email dan kode OTP 6 digit yang valid.' });
+  }
+
+  const user = db.prepare("SELECT * FROM users WHERE LOWER(email) = ? AND user_type = 'participant'").get(emailClean) as any;
+  if (!user) {
+    return res.status(400).json({ error: 'Kode verifikasi tidak valid atau sudah kedaluwarsa.' });
+  }
+
+  const latestOtp = db
+    .prepare(`
+      SELECT * FROM email_verifications
+      WHERE user_id = ? AND verified_at IS NULL AND expires_at > datetime('now')
+      ORDER BY id DESC LIMIT 1
+    `)
+    .get(user.id) as any;
+
+  if (!latestOtp || !verifyPasswordSync(otpClean, latestOtp.otp_hash)) {
+    return res.status(400).json({ error: 'Kode verifikasi tidak valid atau sudah kedaluwarsa.' });
+  }
+
+  db.prepare("UPDATE email_verifications SET verified_at = datetime('now') WHERE id = ?").run(latestOtp.id);
+  db.prepare("UPDATE users SET email_verified_at = datetime('now') WHERE id = ?").run(user.id);
+
+  const reg = db.prepare('SELECT id, registration_number FROM registrations WHERE user_id = ? ORDER BY id DESC LIMIT 1').get(user.id) as any;
+  const token = signSessionToken({
+    userId: user.id,
+    userType: 'participant',
+    registrationId: reg?.id,
+    tokenVersion: user.token_version || 1,
+  });
+  setSessionCookie(req, res, token, 'participant');
+
+  return res.json({
+    ok: true,
+    token,
+    fullName: user.full_name,
+    registrationNumber: reg?.registration_number || null,
+  });
+});
+
+publicRouter.post('/auth/resend-otp', rateLimit('auth_resend_otp', 5, 10 * 60 * 1000), async (req, res) => {
+  const emailClean = String(req.body?.email || '').trim().toLowerCase();
+  const user = db.prepare("SELECT id, full_name, email_verified_at FROM users WHERE LOWER(email) = ? AND user_type = 'participant'").get(emailClean) as any;
+  if (!user || user.email_verified_at) {
+    return res.json({ ok: true, message: 'Jika email terdaftar dan belum terverifikasi, kode OTP baru telah dikirimkan.' });
+  }
+  const otp = generateSixDigitOtp();
+  db.prepare("INSERT INTO email_verifications (user_id, email, otp_hash, expires_at) VALUES (?, ?, ?, datetime('now', '+15 minutes'))").run(
+    user.id,
+    emailClean,
+    hashPasswordSync(otp)
+  );
+  await dispatchEmailNotification({
+    to: emailClean,
+    subject: '[ADMISSION DPBI] Kode Verifikasi Baru',
+    bodyText: `Kode OTP baru Anda: ${otp} (berlaku 15 menit).`,
+    templateKey: 'email_otp_verification',
+  });
+  return res.json({
+    ok: true,
+    message: 'Kode OTP baru telah dikirim ke email Anda.',
+    previewOtp: !isSatuApiConfigured() ? otp : undefined,
+  });
+});
+
+// Forgot password via single-use Email OTP (anti-enumeration + session revocation)
+publicRouter.post('/auth/forgot-password', rateLimit('forgot_password', 8, 15 * 60 * 1000), async (req, res) => {
+  const emailClean = String(req.body?.email || '').trim().toLowerCase();
+  const user = db.prepare("SELECT id, full_name FROM users WHERE LOWER(email) = ? AND user_type = 'participant'").get(emailClean) as any;
+
+  let previewOtp: string | undefined;
+  if (user) {
+    const otp = generateSixDigitOtp();
+    db.prepare("INSERT INTO password_resets (user_id, code_hash, expires_at) VALUES (?, ?, datetime('now', '+15 minutes'))").run(
+      user.id,
+      hashPasswordSync(otp)
+    );
+    await dispatchEmailNotification({
+      to: emailClean,
+      subject: '[ADMISSION DPBI] Reset Kata Sandi Portal',
+      bodyText: `Halo ${user.full_name},\n\nGunakan kode OTP berikut untuk mengatur ulang kata sandi Anda: ${otp}\nBerlaku 15 menit. Jangan bagikan kode ini kepada siapa pun.`,
+      templateKey: 'password_reset_otp',
+    });
+    if (!isSatuApiConfigured()) previewOtp = otp;
+  }
+
+  return res.json({
+    ok: true,
+    message: 'Jika alamat email terdaftar di ADMISSION DPBI, instruksi dan kode OTP atur ulang kata sandi telah dikirim.',
+    previewOtp,
+  });
+});
+
+publicRouter.post('/auth/reset-password-otp', rateLimit('reset_password_otp', 10, 15 * 60 * 1000), (req, res) => {
+  const { email, otp, newPassword, confirmPassword } = req.body || {};
+  const emailClean = String(email || '').trim().toLowerCase();
+  const otpClean = String(otp || '').trim();
+  const passClean = String(newPassword || '');
+
+  if (confirmPassword !== undefined && passClean !== String(confirmPassword)) {
+    return res.status(400).json({ error: 'Konfirmasi kata sandi baru tidak cocok.' });
+  }
+
+  const user = db.prepare("SELECT id, full_name, email FROM users WHERE LOWER(email) = ? AND user_type = 'participant'").get(emailClean) as any;
+  if (!user) {
+    return res.status(400).json({ error: 'Kode verifikasi reset kata sandi tidak valid atau telah kedaluwarsa.' });
+  }
+
+  const strength = validatePasswordStrength(passClean, { email: user.email, fullName: user.full_name });
+  if (!strength.valid) {
+    return res.status(400).json({ error: strength.errors[0], passwordErrors: strength.errors });
+  }
+
+  const resetRow = db
+    .prepare("SELECT * FROM password_resets WHERE user_id = ? AND used_at IS NULL AND expires_at > datetime('now') ORDER BY id DESC LIMIT 1")
+    .get(user.id) as any;
+
+  if (!resetRow || !verifyPasswordSync(otpClean, resetRow.code_hash)) {
+    return res.status(400).json({ error: 'Kode OTP reset tidak sesuai atau sudah kedaluwarsa.' });
+  }
+
+  db.transaction(() => {
+    db.prepare("UPDATE password_resets SET used_at = datetime('now') WHERE id = ?").run(resetRow.id);
+    db.prepare('UPDATE users SET password_hash = ?, token_version = token_version + 1, failed_login_attempts = 0, locked_until = NULL WHERE id = ?').run(
+      hashPasswordSync(passClean),
+      user.id
+    );
+  })();
+
+  writeAuditLog({
+    actorId: user.id,
+    actorName: user.full_name,
+    actorRole: 'participant',
+    action: 'PARTICIPANT_PASSWORD_RESET_OTP',
+    entityType: 'user',
+    entityId: user.id,
+    req,
+  });
+
+  return res.json({ ok: true, message: 'Kata sandi berhasil diperbarui dan seluruh sesi lama telah dicabut.' });
+});
+
 // Account Recovery (self-service identity-verified reset OR SATU-dispatched reset code)
 publicRouter.post('/reset-password', rateLimit('password_reset', 10, 15 * 60 * 1000), (req, res) => {
   const { registrationNumber, verificationCode, birthDate, email, newPassword } = req.body || {};
   const passClean = String(newPassword || '').trim();
-  if (passClean.length < 8) {
-    return res.status(400).json({ error: 'Kata sandi baru minimal 8 karakter.' });
+  const strength = validatePasswordStrength(passClean, { email: String(email || '') });
+  if (!strength.valid) {
+    return res.status(400).json({ error: strength.errors[0] });
   }
   const reg = db
     .prepare(`
@@ -295,7 +619,10 @@ publicRouter.post('/reset-password', rateLimit('password_reset', 10, 15 * 60 * 1
     });
   }
 
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPasswordSync(passClean), reg.user_id);
+  db.prepare('UPDATE users SET password_hash = ?, token_version = token_version + 1, failed_login_attempts = 0, locked_until = NULL WHERE id = ?').run(
+    hashPasswordSync(passClean),
+    reg.user_id
+  );
   writeAuditLog({
     actorId: reg.user_id,
     actorName: reg.full_name,
@@ -375,9 +702,22 @@ publicRouter.get('/programs/:slug', (req, res) => {
   return res.json({ program, fields, docRequirements, stages });
 });
 
-// Direct Registration WITHOUT requiring prior login/account creation!
+// Direct Registration OR Logged-In Account Registration
 publicRouter.post('/register', rateLimit('register', 25, 10 * 60 * 1000), async (req, res) => {
-  const { programSlug, answers, portalPassword, guardianName, guardianPhone, guardianConsentAccepted } = req.body || {};
+  const {
+    programSlug,
+    answers,
+    portalPassword,
+    guardianName,
+    guardianPhone,
+    guardianConsentAccepted,
+    nisn,
+    featuredPrograms,
+    dpbiKnowledge,
+    orgDetails,
+    achievementDetails,
+    availabilityStatus,
+  } = req.body || {};
 
   const progRow = db.prepare('SELECT * FROM programs WHERE slug = ?').get(String(programSlug || '')) as any;
   if (!progRow) {
@@ -419,18 +759,33 @@ publicRouter.post('/register', rateLimit('register', 25, 10 * 60 * 1000), async 
     return res.status(400).json({ error: 'Mohon lengkapi kolom wajib dengan format yang benar.', fieldErrors: validation.errors });
   }
 
-  const email = (normalizedAnswers.email || '').toLowerCase();
+  const loggedInSession = extractAuthFromRequest(req, 'participant');
+  let loggedInUser: any = null;
+  if (loggedInSession?.userId) {
+    loggedInUser = db.prepare('SELECT * FROM users WHERE id = ?').get(loggedInSession.userId);
+  }
+
+  const email = (loggedInUser?.email || normalizedAnswers.email || '').toLowerCase();
   const whatsapp = (normalizedAnswers.whatsapp || '').replace(/\s+/g, '');
-  const fullName = normalizedAnswers.fullName || '';
+  const fullName = normalizedAnswers.fullName || loggedInUser?.full_name || '';
   const birthDate = normalizedAnswers.birthDate || '';
+  const cleanNisn = String(nisn || normalizedAnswers.nisn || '').replace(/\s+/g, '');
 
   if (!email || !fullName || !whatsapp) {
     return res.status(400).json({ error: 'Nama lengkap, email aktif, dan nomor WhatsApp wajib diisi.' });
   }
+  if (cleanNisn && !/^\d{10}$/.test(cleanNisn)) {
+    return res.status(400).json({ error: 'NISN harus terdiri dari tepat 10 digit angka.' });
+  }
 
-  const passwordToSet = String(portalPassword || '').trim();
-  if (passwordToSet.length < 8) {
-    return res.status(400).json({ error: 'Buat kata sandi portal minimal 8 karakter untuk mengamankan akses pendaftaran Anda.' });
+  let passwordHash = loggedInUser?.password_hash || '';
+  if (!loggedInUser) {
+    const passwordToSet = String(portalPassword || '').trim();
+    const strength = validatePasswordStrength(passwordToSet, { email, fullName });
+    if (!strength.valid) {
+      return res.status(400).json({ error: strength.errors[0] });
+    }
+    passwordHash = hashPasswordSync(passwordToSet);
   }
 
   const under18 = requiresGuardianConsent(birthDate);
@@ -440,7 +795,7 @@ publicRouter.post('/register', rateLimit('register', 25, 10 * 60 * 1000), async 
     });
   }
 
-  // Check duplicate registration on same program
+  // Prevent duplicate registration per batch/program
   const dup = db
     .prepare('SELECT id, registration_number FROM registrations WHERE program_id = ? AND (LOWER(email) = ? OR whatsapp = ?)')
     .get(progRow.id, email, whatsapp) as { id: number; registration_number: string } | undefined;
@@ -450,23 +805,30 @@ publicRouter.post('/register', rateLimit('register', 25, 10 * 60 * 1000), async 
     });
   }
 
-  const existingUser = db.prepare('SELECT id, user_type FROM users WHERE LOWER(email) = ?').get(email) as
-    | { id: number; user_type: string }
-    | undefined;
+  const existingUser = loggedInUser
+    ? loggedInUser
+    : (db.prepare('SELECT id, user_type, token_version FROM users WHERE LOWER(email) = ?').get(email) as any);
+
   if (existingUser && existingUser.user_type === 'staff') {
     return res.status(409).json({ error: 'Email tersebut terdaftar sebagai akun panitia. Gunakan email peserta yang berbeda.' });
   }
 
-  const passwordHash = hashPasswordSync(passwordToSet);
   const year = new Date().getFullYear();
+  const fpList = Array.isArray(featuredPrograms)
+    ? featuredPrograms
+    : normalizedAnswers.featuredPrograms
+      ? normalizedAnswers.featuredPrograms.split(',').map((s) => s.trim()).filter(Boolean)
+      : [];
 
   const tx = db.transaction(() => {
     let userId: number;
+    let tokenVersion = 1;
     if (existingUser) {
       userId = existingUser.id;
+      tokenVersion = existingUser.token_version || 1;
     } else {
       const uRes = db
-        .prepare("INSERT INTO users (email, password_hash, full_name, user_type) VALUES (?, ?, ?, 'participant')")
+        .prepare("INSERT INTO users (email, password_hash, full_name, user_type, email_verified_at, token_version) VALUES (?, ?, ?, 'participant', datetime('now'), 1)")
         .run(email, passwordHash, fullName);
       userId = Number(uRes.lastInsertRowid);
     }
@@ -487,8 +849,10 @@ publicRouter.post('/register', rateLimit('register', 25, 10 * 60 * 1000), async 
           birth_place, birth_date, gender, province, city, district, address, school_or_institution,
           education_level, school_grade, school_major, education_year, org_experience, achievements,
           talents, contribution_plan, motivation, guardian_consent_required, guardian_name, guardian_phone,
-          guardian_consent_accepted, data_consent_accepted, account_active, is_locked, admin_status, submitted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'draft', datetime('now'))
+          guardian_consent_accepted, data_consent_accepted, nisn, featured_programs_json, dpbi_knowledge,
+          org_details_json, achievement_details_json, availability_status, consent_privacy_terms,
+          account_active, is_locked, admin_status, submitted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'draft', datetime('now'))
       `)
       .run(
         userId,
@@ -519,7 +883,14 @@ publicRouter.post('/register', rateLimit('register', 25, 10 * 60 * 1000), async 
         under18 ? String(guardianName || '').trim() : null,
         under18 ? String(guardianPhone || '').trim() : null,
         under18 && guardianConsentAccepted ? 1 : 0,
-        normalizedAnswers.dataProcessingConsent === 'true' ? 1 : 0
+        normalizedAnswers.dataProcessingConsent === 'true' ? 1 : 0,
+        cleanNisn,
+        JSON.stringify(fpList),
+        String(dpbiKnowledge || normalizedAnswers.dpbiKnowledge || ''),
+        JSON.stringify(orgDetails || {}),
+        JSON.stringify(achievementDetails || {}),
+        String(availabilityStatus || normalizedAnswers.availabilityStatus || 'Siap dan Sanggup'),
+        normalizedAnswers.integrityAgreement === 'true' ? 1 : 0
       );
 
     const registrationId = Number(regRes.lastInsertRowid);
@@ -543,7 +914,7 @@ publicRouter.post('/register', rateLimit('register', 25, 10 * 60 * 1000), async 
       registrationId
     );
 
-    return { userId, registrationId, regNumber, verificationCode };
+    return { userId, tokenVersion, registrationId, regNumber, verificationCode };
   });
 
   const created = tx();
@@ -571,6 +942,7 @@ publicRouter.post('/register', rateLimit('register', 25, 10 * 60 * 1000), async 
     userId: created.userId,
     userType: 'participant',
     registrationId: created.registrationId,
+    tokenVersion: created.tokenVersion,
   });
   setSessionCookie(req, res, token, 'participant');
 
@@ -586,7 +958,7 @@ publicRouter.post('/register', rateLimit('register', 25, 10 * 60 * 1000), async 
 });
 
 publicRouter.post('/login', rateLimit('participant_login', 20, 10 * 60 * 1000), (req, res) => {
-  const { identifier, password } = req.body || {};
+  const { identifier, password, rememberMe } = req.body || {};
   const idClean = String(identifier || '').trim();
   const pass = String(password || '');
 
@@ -594,31 +966,86 @@ publicRouter.post('/login', rateLimit('participant_login', 20, 10 * 60 * 1000), 
     return res.status(400).json({ error: 'Masukkan email atau nomor registrasi serta kata sandi.' });
   }
 
-  let regRow = db
-    .prepare('SELECT r.*, u.password_hash FROM registrations r JOIN users u ON u.id = r.user_id WHERE UPPER(r.registration_number) = UPPER(?)')
+  let userRow: any = null;
+  let regRow: any = null;
+
+  regRow = db
+    .prepare('SELECT r.*, u.id as u_id, u.email as u_email, u.full_name as u_full_name, u.password_hash, u.email_verified_at, u.token_version, u.failed_login_attempts, u.locked_until FROM registrations r JOIN users u ON u.id = r.user_id WHERE UPPER(r.registration_number) = UPPER(?)')
     .get(idClean) as any;
 
-  if (!regRow) {
-    regRow = db
-      .prepare('SELECT r.*, u.password_hash FROM registrations r JOIN users u ON u.id = r.user_id WHERE LOWER(r.email) = LOWER(?) ORDER BY r.id DESC LIMIT 1')
+  if (regRow) {
+    userRow = {
+      id: regRow.u_id,
+      email: regRow.u_email,
+      full_name: regRow.u_full_name,
+      password_hash: regRow.password_hash,
+      email_verified_at: regRow.email_verified_at,
+      token_version: regRow.token_version,
+      failed_login_attempts: regRow.failed_login_attempts,
+      locked_until: regRow.locked_until,
+    };
+  } else {
+    userRow = db
+      .prepare("SELECT * FROM users WHERE LOWER(email) = LOWER(?) AND user_type = 'participant'")
       .get(idClean) as any;
+    if (userRow) {
+      regRow = db.prepare('SELECT * FROM registrations WHERE user_id = ? ORDER BY id DESC LIMIT 1').get(userRow.id) as any;
+    }
   }
 
-  if (!regRow || !verifyPasswordSync(pass, regRow.password_hash)) {
-    return res.status(401).json({ error: 'Nomor registrasi/email atau kata sandi tidak sesuai.' });
+  if (!userRow) {
+    return res.status(401).json({ error: 'Kredensial tidak sesuai. Periksa kembali email/nomor registrasi dan kata sandi Anda.' });
   }
 
-  const token = signSessionToken({
-    userId: regRow.user_id,
-    userType: 'participant',
-    registrationId: regRow.id,
-  });
-  setSessionCookie(req, res, token, 'participant');
+  if (userRow.locked_until && userRow.locked_until > new Date().toISOString().replace('T', ' ').slice(0, 19)) {
+    return res.status(423).json({
+      error: 'Akun sementara dikunci 15 menit karena terlalu banyak percobaan gagal. Gunakan Lupa Kata Sandi untuk pemulihan segera.',
+    });
+  }
+
+  if (!verifyPasswordSync(pass, userRow.password_hash)) {
+    const nextFail = Number(userRow.failed_login_attempts || 0) + 1;
+    if (nextFail >= 5) {
+      db.prepare("UPDATE users SET failed_login_attempts = ?, locked_until = datetime('now', '+15 minutes') WHERE id = ?").run(
+        nextFail,
+        userRow.id
+      );
+      return res.status(423).json({
+        error: 'Percobaan masuk gagal 5 kali. Akun dikunci sementara selama 15 menit demi keamanan.',
+      });
+    }
+    db.prepare('UPDATE users SET failed_login_attempts = ? WHERE id = ?').run(nextFail, userRow.id);
+    return res.status(401).json({ error: 'Kredensial tidak sesuai. Periksa kembali email/nomor registrasi dan kata sandi Anda.' });
+  }
+
+  const requireVerify = getSetting('require_email_verification', '1') === '1';
+  if (requireVerify && !userRow.email_verified_at && !regRow) {
+    return res.status(403).json({
+      error: 'Email Anda belum diverifikasi. Masukkan kode OTP yang dikirim saat pendaftaran akun.',
+      requiresEmailVerification: true,
+      email: userRow.email,
+    });
+  }
+
+  db.prepare('UPDATE users SET failed_login_attempts = 0, locked_until = NULL WHERE id = ?').run(userRow.id);
+
+  const ttlSeconds = rememberMe ? 60 * 60 * 24 * 30 : 60 * 60 * 12;
+  const token = signSessionToken(
+    {
+      userId: userRow.id,
+      userType: 'participant',
+      registrationId: regRow?.id,
+      tokenVersion: userRow.token_version || 1,
+    },
+    ttlSeconds
+  );
+  setSessionCookie(req, res, token, 'participant', ttlSeconds);
 
   return res.json({
     token,
-    registrationNumber: regRow.registration_number,
-    fullName: regRow.full_name,
+    registrationNumber: regRow?.registration_number || null,
+    fullName: regRow?.full_name || userRow.full_name,
+    hasRegistration: Boolean(regRow),
   });
 });
 

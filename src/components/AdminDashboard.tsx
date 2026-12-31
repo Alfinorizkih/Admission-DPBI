@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Award,
   Bell,
   CheckCircle2,
@@ -9,9 +10,11 @@ import {
   Database,
   Download,
   Eye,
+  FileCheck2,
   FileEdit,
   FileSpreadsheet,
   FolderKanban,
+  Headset,
   Image as ImageIcon,
   Images,
   LayoutDashboard,
@@ -24,43 +27,54 @@ import {
   Palette,
   Plus,
   RefreshCw,
+  Settings,
   Shield,
+  Sparkles,
   Video,
 } from 'lucide-react';
 import { apiFetch, downloadWithAuth, setStaffToken } from '../api/client';
 import {
   CmsContentArticlesPanel,
+  FeaturedProgramsCmsPanel,
   GalleryManagerPanel,
   MediaLibraryPanel,
   SiteIdentityPanel,
+  TestimonialsCmsPanel,
 } from './admin/AdminCmsPanels';
+import { AdminParticipantDetail } from './admin/AdminParticipantDetail';
+import { AdminSupportPanel } from './admin/AdminSupportPanel';
 import {
   AspirationsPanel,
   BackupAuditPanel,
   SatuIntegrationPanel,
   StaffRolesPanel,
+  SystemSettingsPanel,
 } from './admin/AdminSystemPanels';
-import type { PermissionKey } from '../types';
+import type { ChangeRequestItem, PermissionKey } from '../types';
 
 type AdminTab =
   | 'overview'
   | 'programs'
   | 'form_builder'
   | 'verifikasi'
+  | 'change_requests'
   | 'cbt'
   | 'video'
   | 'finalisasi'
   | 'pengumuman'
   | 'whatsapp'
   | 'notifikasi'
+  | 'live_chat'
   | 'aspirasi'
   | 'cms_konten'
+  | 'cms_program'
   | 'media_library'
   | 'galeri'
   | 'identitas'
   | 'laporan'
   | 'staff_roles'
   | 'integrasi_satu'
+  | 'system_settings'
   | 'backup_audit';
 
 interface StaffProfile {
@@ -95,11 +109,10 @@ export function AdminDashboard() {
   const [selectedBulkIds, setSelectedBulkIds] = useState<number[]>([]);
   const [bulkConfirmMode, setBulkConfirmMode] = useState<'lolos' | 'tidak_lolos' | null>(null);
 
-  // Inspection Detail Modal
+  // Inline Inspection Detail View
   const [detailReg, setDetailReg] = useState<any>(null);
-  const [verifyDecision, setVerifyDecision] = useState<'lolos' | 'perlu_perbaikan' | 'tidak_lolos'>('lolos');
-  const [verifyNote, setVerifyNote] = useState('');
-  const [revisionDeadline, setRevisionDeadline] = useState('');
+  const [changeRequests, setChangeRequests] = useState<ChangeRequestItem[]>([]);
+  const [selectedChatConvId, setSelectedChatConvId] = useState<number | null>(null);
 
   // Program / Stage / Form / Docs / Rubric
   const [newProgName, setNewProgName] = useState('');
@@ -148,14 +161,15 @@ export function AdminDashboard() {
   const checkSession = async () => {
     setLoadingAuth(true);
     try {
-      const state = await apiFetch<{ needsBootstrap: boolean; envPasscodeConfigured: boolean }>('/api/admin/auth-state');
+      const state = await apiFetch<{
+        needsBootstrap: boolean;
+        envPasscodeConfigured: boolean;
+        staff?: StaffProfile | null;
+      }>('/api/admin/auth-state', { authScope: 'staff' });
       setAuthState(state);
-      try {
-        const me = await apiFetch<StaffProfile>('/api/admin/me', { authScope: 'staff' });
-        setStaff(me);
-      } catch {
-        setStaff(null);
-      }
+      setStaff(state.staff || null);
+    } catch {
+      setStaff(null);
     } finally {
       setLoadingAuth(false);
     }
@@ -226,6 +240,10 @@ export function AdminDashboard() {
       }
       const satuRes = await apiFetch<any>('/api/admin/integrations/satu-status', { authScope: 'staff' });
       setSatuStatus(satuRes);
+      if (can('participants_read')) {
+        const crRes = await apiFetch<{ changeRequests: ChangeRequestItem[] }>('/api/admin/change-requests', { authScope: 'staff' });
+        setChangeRequests(crRes.changeRequests || []);
+      }
     } catch (err) {
       setActionMsg(err instanceof Error ? err.message : 'Gagal memuat data dashboard.');
     }
@@ -269,8 +287,6 @@ export function AdminDashboard() {
   const openRegDetail = async (regId: number) => {
     const res = await apiFetch<any>(`/api/admin/registrations/${regId}`, { authScope: 'staff' });
     setDetailReg(res);
-    setVerifyDecision(res.registration.admin_status === 'tidak_lolos' ? 'tidak_lolos' : 'lolos');
-    setVerifyNote(res.registration.admin_note || '');
   };
 
   if (loadingAuth) {
@@ -379,6 +395,7 @@ export function AdminDashboard() {
         { id: 'programs', label: 'Program & Batch', icon: FolderKanban, show: can('programs_manage') },
         { id: 'form_builder', label: 'Form Builder', icon: ListChecks, show: can('form_builder') },
         { id: 'verifikasi', label: 'Pendaftar & Berkas', icon: ClipboardCheck, show: can('participants_read') },
+        { id: 'change_requests', label: 'Koreksi Data', icon: FileCheck2, show: can('participants_read') },
       ],
     },
     {
@@ -392,16 +409,18 @@ export function AdminDashboard() {
     {
       group: 'KOMUNIKASI',
       items: [
+        { id: 'live_chat', label: 'Live Chat Bantuan', icon: Headset, show: can('aspirations_manage') },
         { id: 'pengumuman', label: 'Pengumuman & Hasil', icon: Megaphone, show: can('announcements_manage') || can('result_publication') },
         { id: 'whatsapp', label: 'Grup WhatsApp', icon: MessageCircle, show: can('whatsapp_manage') },
         { id: 'notifikasi', label: 'Antrean Notifikasi', icon: Bell, show: can('notifications_manage') },
-        { id: 'aspirasi', label: 'Aspirasi & Bantuan', icon: MessageSquare, show: can('aspirations_manage') },
+        { id: 'aspirasi', label: 'Aspirasi Publik', icon: MessageSquare, show: can('aspirations_manage') },
       ],
     },
     {
       group: 'WEBSITE CMS',
       items: [
         { id: 'cms_konten', label: 'Konten & Artikel', icon: FileEdit, show: can('cms_manage') },
+        { id: 'cms_program', label: 'Program & Testimoni', icon: Sparkles, show: can('cms_manage') },
         { id: 'media_library', label: 'Media Library', icon: ImageIcon, show: can('media_manage') },
         { id: 'galeri', label: 'Galeri Kegiatan', icon: Images, show: can('gallery_manage') },
         { id: 'identitas', label: 'Identitas Website', icon: Palette, show: can('cms_manage') },
@@ -416,6 +435,7 @@ export function AdminDashboard() {
       items: [
         { id: 'staff_roles', label: 'Role & Panitia', icon: Shield, show: can('overview') },
         { id: 'integrasi_satu', label: 'Integrasi SATU DPBI', icon: Link2, show: can('overview') },
+        { id: 'system_settings', label: 'Pengaturan Sistem', icon: Settings, show: can('integrations_manage') },
         { id: 'backup_audit', label: 'Backup & Audit Log', icon: Database, show: can('backup_manage') || can('audit_read') },
       ],
     },
@@ -476,7 +496,10 @@ export function AdminDashboard() {
                         <button
                           key={item.id}
                           type="button"
-                          onClick={() => setTab(item.id)}
+                          onClick={() => {
+                            setTab(item.id);
+                            if (item.id !== 'verifikasi') setDetailReg(null);
+                          }}
                           className={`flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                             active ? 'bg-[#1A1A24] text-white' : 'text-[#4B4E5C] hover:bg-[#FDFBF7]'
                           }`}
@@ -524,6 +547,72 @@ export function AdminDashboard() {
                   </div>
                 ))}
               </div>
+
+              {/* SVG Analytics Charts */}
+              {(() => {
+                const funnel = [
+                  { label: 'Pendaftar', val: overviewData.counts.totalApplicants || 0, color: '#1A1A24' },
+                  { label: 'Menunggu Adm', val: overviewData.counts.pendingVerification || 0, color: '#B8860B' },
+                  { label: 'Lolos Adm', val: overviewData.counts.passedAdmin || 0, color: '#D4A017' },
+                  { label: 'CBT Dinilai', val: overviewData.counts.completedCbt || 0, color: '#6E4F2A' },
+                  { label: 'Video Masuk', val: overviewData.counts.submittedVideo || 0, color: '#8A6436' },
+                  { label: 'Lulus Final', val: overviewData.counts.graduatedCount || 0, color: '#15803D' },
+                ];
+                const maxFunnel = Math.max(1, ...funnel.map((f) => f.val));
+                const topProvs = (overviewData.byProvince || []).slice(0, 6);
+                const maxProv = Math.max(1, ...topProvs.map((p: any) => p.total || 0));
+                return (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div className="bg-white border border-[#E4E6EC] rounded-2xl p-5 shadow-sm space-y-3">
+                      <h2 className="font-display text-lg font-bold text-[#1A1A24]">Grafik Corong Tahapan Seleksi</h2>
+                      <svg viewBox="0 0 420 175" className="w-full h-44" role="img" aria-label="Grafik Corong Seleksi DPBI">
+                        {funnel.map((item, idx) => {
+                          const x = 14 + idx * 67;
+                          const barH = Math.max(6, Math.round((item.val / maxFunnel) * 112));
+                          const y = 132 - barH;
+                          return (
+                            <g key={item.label}>
+                              <rect x={x} y={y} width={44} height={barH} rx={6} fill={item.color} />
+                              <text x={x + 22} y={y - 6} textAnchor="middle" fontSize="11" fontWeight="700" fill="#1A1A24">
+                                {item.val}
+                              </text>
+                              <text x={x + 22} y={152} textAnchor="middle" fontSize="9.5" fill="#4B4E5C">
+                                {item.label}
+                              </text>
+                            </g>
+                          );
+                        })}
+                      </svg>
+                    </div>
+
+                    <div className="bg-white border border-[#E4E6EC] rounded-2xl p-5 shadow-sm space-y-3">
+                      <h2 className="font-display text-lg font-bold text-[#1A1A24]">Grafik Top Provinsi Pendaftar</h2>
+                      {topProvs.length === 0 ? (
+                        <p className="text-xs text-[#636675]">Belum ada data pendaftaran.</p>
+                      ) : (
+                        <div className="space-y-2.5 text-xs">
+                          {topProvs.map((row: any) => {
+                            const pct = Math.max(4, Math.round(((row.total || 0) / maxProv) * 100));
+                            return (
+                              <div key={row.province} className="space-y-1">
+                                <div className="flex justify-between font-medium text-[#1A1A24]">
+                                  <span>{row.province}</span>
+                                  <span className="font-mono-num text-[#636675]">
+                                    {row.total} pendaftar ({row.lolos_admin} lolos adm)
+                                  </span>
+                                </div>
+                                <div className="w-full h-2.5 bg-[#FDF5E6] rounded-full overflow-hidden">
+                                  <div className="h-full bg-[#D4A017] rounded-full" style={{ width: `${pct}%` }} />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div className="bg-white border border-[#E4E6EC] rounded-2xl p-5 shadow-sm">
@@ -756,7 +845,25 @@ export function AdminDashboard() {
           )}
 
           {/* DOKUMEN & VERIFIKASI ADMINISTRASI */}
-          {tab === 'verifikasi' && (
+          {tab === 'verifikasi' && detailReg && (
+            <AdminParticipantDetail
+              detail={detailReg}
+              canReviewDocs={can('documents_review')}
+              canManageReg={can('registration_manage')}
+              onBack={() => setDetailReg(null)}
+              onRefresh={async () => {
+                await openRegDetail(detailReg.registration.id);
+                await loadWorkspaceData();
+              }}
+              onAction={setActionMsg}
+              onOpenSupportChat={(convId) => {
+                setSelectedChatConvId(convId);
+                setTab('live_chat');
+              }}
+            />
+          )}
+
+          {tab === 'verifikasi' && !detailReg && (
             <div className="space-y-6">
               {can('documents_config') && (
                 <div className="bg-white border border-[#E4E6EC] rounded-2xl p-6 space-y-4 shadow-sm">
@@ -941,7 +1048,18 @@ export function AdminDashboard() {
                               }
                             />
                           </td>
-                          <td className="py-3 px-2 font-mono-num font-semibold text-[#1A1A24]">{r.registration_number}</td>
+                          <td className="py-3 px-2 font-mono-num font-semibold text-[#1A1A24]">
+                            <span>{r.registration_number}</span>
+                            {r.duplicate_warning_count > 0 && (
+                              <span
+                                title={`${r.duplicate_warning_count} indikasi pendaftaran ganda`}
+                                className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold"
+                              >
+                                <AlertTriangle className="w-3 h-3" />
+                                Duplikat ({r.duplicate_warning_count})
+                              </span>
+                            )}
+                          </td>
                           <td className="py-3 px-2">
                             <p className="font-semibold text-[#1A1A24]">{r.full_name}</p>
                             <p className="text-[#636675]">{r.school_or_institution}</p>
@@ -956,7 +1074,7 @@ export function AdminDashboard() {
                               className="inline-flex items-center gap-1 px-3 py-1.5 font-semibold text-[#1A1A24] border border-[#E4E6EC] rounded-xl hover:bg-white cursor-pointer"
                             >
                               <Eye className="w-3.5 h-3.5" />
-                              Periksa
+                              Periksa Detail
                             </button>
                           </td>
                         </tr>
@@ -965,6 +1083,85 @@ export function AdminDashboard() {
                   </table>
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* PERMOHONAN KOREKSI DATA (CHANGE REQUESTS) */}
+          {tab === 'change_requests' && (
+            <div className="bg-white border border-[#E4E6EC] rounded-2xl p-6 space-y-5 shadow-sm">
+              <div>
+                <h2 className="font-display text-xl font-bold text-[#1A1A24]">Permohonan Koreksi Data Peserta</h2>
+                <p className="text-xs text-[#636675]">
+                  Tinjau permintaan perbaikan biodata yang diajukan peserta setelah formulir terkunci.
+                </p>
+              </div>
+              {changeRequests.length === 0 ? (
+                <p className="text-xs text-[#636675]">Belum ada permohonan koreksi data dari peserta.</p>
+              ) : (
+                <div className="space-y-3 text-xs">
+                  {changeRequests.map((cr) => (
+                    <div key={cr.id} className="p-4 bg-[#FDFBF7] border border-[#E4E6EC] rounded-xl space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="font-mono-num font-bold text-[#B8860B]">{cr.registrationNumber}</span>
+                          <span className="font-bold text-[#1A1A24] ml-2">{cr.participantName}</span>
+                          <span className="ml-2 text-[#636675]">· Kolom: {cr.fieldKey}</span>
+                        </div>
+                        <span
+                          className={`px-2.5 py-0.5 rounded font-bold uppercase ${
+                            cr.status === 'disetujui'
+                              ? 'bg-emerald-50 text-emerald-800'
+                              : cr.status === 'ditolak'
+                                ? 'bg-red-50 text-red-800'
+                                : 'bg-amber-50 text-amber-800'
+                          }`}
+                        >
+                          {cr.status}
+                        </span>
+                      </div>
+                      <p className="text-[#4B4E5C]">
+                        Nilai Sebelumnya: <span className="line-through">{cr.currentValue || '-'}</span> → Diminta Menjadi:{' '}
+                        <strong className="text-[#1A1A24]">{cr.requestedValue}</strong>
+                      </p>
+                      <p className="text-[#636675]">Alasan Peserta: {cr.reason}</p>
+                      {cr.status === 'menunggu' && can('registration_manage') && (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await apiFetch(`/api/admin/change-requests/${cr.id}/resolve`, {
+                                method: 'POST',
+                                authScope: 'staff',
+                                body: JSON.stringify({ status: 'disetujui', adminNote: 'Disetujui sesuai data pendukung.' }),
+                              });
+                              setActionMsg(`Koreksi data ${cr.registrationNumber} disetujui.`);
+                              loadWorkspaceData();
+                            }}
+                            className="px-3 py-1.5 bg-emerald-700 text-white font-semibold rounded-lg cursor-pointer"
+                          >
+                            Setujui &amp; Perbarui Data
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await apiFetch(`/api/admin/change-requests/${cr.id}/resolve`, {
+                                method: 'POST',
+                                authScope: 'staff',
+                                body: JSON.stringify({ status: 'ditolak', adminNote: 'Data belum sesuai bukti identitas resmi.' }),
+                              });
+                              setActionMsg(`Koreksi data ${cr.registrationNumber} ditolak.`);
+                              loadWorkspaceData();
+                            }}
+                            className="px-3 py-1.5 bg-red-700 text-white font-semibold rounded-lg cursor-pointer"
+                          >
+                            Tolak
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -1525,12 +1722,21 @@ export function AdminDashboard() {
             </div>
           )}
 
-          {/* ASPIRASI & PUSAT BANTUAN */}
+          {/* LIVE CHAT & ASPIRASI */}
+          {tab === 'live_chat' && (
+            <AdminSupportPanel initialConversationId={selectedChatConvId} onAction={setActionMsg} />
+          )}
           {tab === 'aspirasi' && <AspirationsPanel onAction={setActionMsg} />}
 
           {/* WEBSITE CMS GROUP */}
           {tab === 'cms_konten' && (
             <CmsContentArticlesPanel cmsSections={cmsSections} onRefresh={loadWorkspaceData} onAction={setActionMsg} />
+          )}
+          {tab === 'cms_program' && (
+            <div className="space-y-6">
+              <FeaturedProgramsCmsPanel onAction={setActionMsg} />
+              <TestimonialsCmsPanel onAction={setActionMsg} />
+            </div>
           )}
           {tab === 'media_library' && <MediaLibraryPanel onAction={setActionMsg} canManage={can('media_manage')} />}
           {tab === 'galeri' && <GalleryManagerPanel onAction={setActionMsg} canManage={can('gallery_manage')} />}
@@ -1584,6 +1790,7 @@ export function AdminDashboard() {
           {tab === 'integrasi_satu' && (
             <SatuIntegrationPanel satuStatus={satuStatus} canSync={can('personalia_sync')} onAction={setActionMsg} />
           )}
+          {tab === 'system_settings' && <SystemSettingsPanel onAction={setActionMsg} />}
           {tab === 'backup_audit' && (
             <BackupAuditPanel
               auditLogs={auditLogs}
@@ -1637,141 +1844,7 @@ export function AdminDashboard() {
         </div>
       )}
 
-      {/* DETAIL VERIFICATION MODAL */}
-      {detailReg && (
-        <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-3xl w-full p-6 space-y-5 my-8 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-start justify-between border-b border-[#E4E6EC] pb-3">
-              <div>
-                <p className="font-mono-num text-xs font-bold text-[#B8860B]">{detailReg.registration.registration_number}</p>
-                <h3 className="font-display text-xl font-bold text-[#1A1A24]">{detailReg.registration.full_name}</h3>
-                <p className="text-xs text-[#4B4E5C]">
-                  {detailReg.registration.province} · {detailReg.registration.school_or_institution}
-                </p>
-              </div>
-              <button type="button" onClick={() => setDetailReg(null)} className="text-xs font-semibold text-[#636675] cursor-pointer">
-                Tutup
-              </button>
-            </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-[#FDFBF7] p-4 rounded-xl border border-[#E4E6EC]">
-              <p><strong>Email:</strong> {detailReg.registration.email}</p>
-              <p><strong>WhatsApp:</strong> {detailReg.registration.whatsapp}</p>
-              <p><strong>Tanggal Lahir:</strong> {detailReg.registration.birth_date}</p>
-              <p><strong>Domisili:</strong> {detailReg.registration.city}{detailReg.registration.district ? `, Kec. ${detailReg.registration.district}` : ''}</p>
-              <p><strong>Status Wali &lt;18:</strong> {detailReg.registration.guardian_consent_required ? `${detailReg.registration.guardian_name} (${detailReg.registration.guardian_phone})` : 'Tidak wajib (>=18 th)'}</p>
-              <p className="sm:col-span-2"><strong>Motivasi:</strong> {detailReg.registration.motivation}</p>
-            </div>
-
-            <div className="space-y-2">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#636675]">Dokumen Persyaratan Terunggah</h4>
-              {detailReg.docs.length === 0 ? (
-                <p className="text-xs text-[#636675]">Belum ada dokumen diunggah.</p>
-              ) : (
-                <div className="divide-y divide-[#E4E6EC] border border-[#E4E6EC] rounded-xl">
-                  {detailReg.docs.map((d: any) => (
-                    <div key={d.id} className="p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div>
-                        <p className="font-bold text-[#1A1A24]">{d.requirement_name}</p>
-                        <p className="text-[#636675]">{d.original_filename} · Status: {d.verification_status}</p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => downloadWithAuth(`/api/admin/documents/${d.id}/view`, d.original_filename, 'staff')}
-                          className="px-2.5 py-1 border border-[#E4E6EC] rounded-lg cursor-pointer"
-                        >
-                          Pratinjau
-                        </button>
-                        {can('documents_review') && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await apiFetch(`/api/admin/documents/${d.id}/review`, {
-                                  method: 'POST',
-                                  authScope: 'staff',
-                                  body: JSON.stringify({ status: 'approved' }),
-                                });
-                                openRegDetail(detailReg.registration.id);
-                              }}
-                              className="px-2.5 py-1 bg-emerald-700 text-white rounded-lg cursor-pointer"
-                            >
-                              Sah
-                            </button>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await apiFetch(`/api/admin/documents/${d.id}/review`, {
-                                  method: 'POST',
-                                  authScope: 'staff',
-                                  body: JSON.stringify({ status: 'needs_revision', revisionNote: 'Mohon unggah ulang dengan format jelas.' }),
-                                });
-                                openRegDetail(detailReg.registration.id);
-                              }}
-                              className="px-2.5 py-1 bg-amber-600 text-white rounded-lg cursor-pointer"
-                            >
-                              Revisi
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {can('documents_review') && (
-              <div className="border-t border-[#E4E6EC] pt-4 space-y-3">
-                <h4 className="text-sm font-bold text-[#1A1A24]">Keputusan Akhir Tahap Administrasi</h4>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <select
-                    value={verifyDecision}
-                    onChange={(e) => setVerifyDecision(e.target.value as any)}
-                    className="px-3 py-2 text-xs border border-[#E4E6EC] rounded-xl bg-white"
-                  >
-                    <option value="lolos">1. Disetujui (Lolos &amp; Aktifkan Akun)</option>
-                    <option value="perlu_perbaikan">2. Perlu Perbaikan</option>
-                    <option value="tidak_lolos">3. Tidak Memenuhi Persyaratan</option>
-                  </select>
-                  <input
-                    type="text"
-                    placeholder="Catatan verifikator untuk peserta"
-                    value={verifyNote}
-                    onChange={(e) => setVerifyNote(e.target.value)}
-                    className="sm:col-span-2 px-3 py-2 text-xs border border-[#E4E6EC] rounded-xl"
-                  />
-                </div>
-                {verifyDecision === 'perlu_perbaikan' && (
-                  <input
-                    type="date"
-                    value={revisionDeadline}
-                    onChange={(e) => setRevisionDeadline(e.target.value)}
-                    className="px-3 py-2 text-xs border border-[#E4E6EC] rounded-xl"
-                  />
-                )}
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await apiFetch(`/api/admin/registrations/${detailReg.registration.id}/verify-admin`, {
-                      method: 'POST',
-                      authScope: 'staff',
-                      body: JSON.stringify({ decision: verifyDecision, note: verifyNote, revisionDeadline }),
-                    });
-                    setDetailReg(null);
-                    setActionMsg(`Keputusan administrasi disimpan (${verifyDecision}).`);
-                    loadWorkspaceData();
-                  }}
-                  className="px-5 py-2.5 text-xs font-bold text-[#1A1A24] bg-[#D4A017] rounded-xl cursor-pointer"
-                >
-                  Simpan Keputusan Verifikasi
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
 
       {/* VIDEO RUBRIC SCORING MODAL */}
       {scoringReg && (
